@@ -18,6 +18,7 @@ const { readWaveform } = require('./audio-waveform');
 let updateGate = null;
 let updateService = null;
 let updatePendingWork = 0;
+let pendingStorageFolders = null;
 const updateFailedNoteWrites = new Map();
 const updateSafeReads = new Set(['app:version', 'record:list', 'transcripts:list', 'queue:list', 'notes:list', 'record:platformOK', 'live:platformOK']);
 const registerIpcHandler = ipcMain.handle.bind(ipcMain);
@@ -26,6 +27,7 @@ ipcMain.handle = (channel, handler) => registerIpcHandler(channel, (event, ...ar
     if (updateGate?.isReserved() && channel !== 'file:save' && !updateSafeReads.has(channel)) {
         return { ok: false, error: 'Update installation is preparing. Try again after it finishes.' };
     }
+    if (pendingStorageFolders) applyPendingStorageFolders();
     updatePendingWork++;
     let result;
     try { result = handler(event, ...args); }
@@ -49,6 +51,9 @@ const STORAGE_FOLDER_KEYS = {
 };
 let TRANSCRIPTS_FOLDER = DEFAULT_STORAGE_FOLDERS.transcripts;
 let RECORDINGS_FOLDER = DEFAULT_STORAGE_FOLDERS.recordings;
+let storageChangeTimer = null;
+const closingRecordHelpers = new Set();
+const pendingRecordAutoQueue = new Set();
 
 // ─── Job queue ─────────────────────────────────────────────────────────────
 // Single queue for every transcribe/enhance/summarize run. Lanes are
@@ -175,6 +180,49 @@ function initializeStorageFolders() {
     const cfg = readConfig();
     TRANSCRIPTS_FOLDER = configuredStorageFolder(cfg, 'transcripts');
     RECORDINGS_FOLDER = configuredStorageFolder(cfg, 'recordings');
+}
+
+function stopStorageChangeTimer() {
+    clearInterval(storageChangeTimer);
+    storageChangeTimer = null;
+}
+
+function applyPendingStorageFolders(ownIpc = 0) {
+    if (!pendingStorageFolders || updatePendingWork > ownIpc || updateGate?.isReserved() ||
+        quitting || quitFlushing || live.proc || live.outputPath || recorder.proc || recorder.outputPath ||
+        closingRecordHelpers.size || pendingRecordAutoQueue.size ||
+        queue.list().some(job => job.status === 'queued' || job.status === 'running')) return;
+
+    const { transcripts, recordings } = pendingStorageFolders;
+    const transcriptsChanged = transcripts !== TRANSCRIPTS_FOLDER;
+    const recordingsChanged = recordings !== RECORDINGS_FOLDER;
+    TRANSCRIPTS_FOLDER = transcripts;
+    RECORDINGS_FOLDER = recordings;
+    pendingStorageFolders = null;
+    stopStorageChangeTimer();
+    restartStorageWatches(transcriptsChanged, recordingsChanged);
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('settings:storageFoldersChanged');
+        mainWindow.webContents.send('record:listChanged');
+    }
+}
+
+function activateSavedStorageFolders(cfg) {
+    const transcripts = configuredStorageFolder(cfg, 'transcripts');
+    const recordings = configuredStorageFolder(cfg, 'recordings');
+    if (transcripts === TRANSCRIPTS_FOLDER && recordings === RECORDINGS_FOLDER) {
+        pendingStorageFolders = null;
+        stopStorageChangeTimer();
+        return;
+    }
+    pendingStorageFolders = { transcripts, recordings };
+    // This settings invocation has finished its own filesystem work. Other
+    // IPC calls, recordings and queued jobs still require both old roots.
+    applyPendingStorageFolders(1);
+    if (pendingStorageFolders && !storageChangeTimer) {
+        storageChangeTimer = setInterval(applyPendingStorageFolders, 250);
+        storageChangeTimer.unref();
+    }
 }
 
 function customStorageActive() {
@@ -569,6 +617,9 @@ function createWindow() {
             openFileFromPath(fileToOpen);
         }
     });
+    const releaseRecordAutoQueue = () => pendingRecordAutoQueue.clear();
+    mainWindow.webContents.on('render-process-gone', releaseRecordAutoQueue);
+    mainWindow.webContents.once('destroyed', releaseRecordAutoQueue);
 
     // Edits autosave (renderer flushes on editor/window blur), so closing never
     // risks unsaved work — no confirmation dialog needed. A recording is the one
@@ -1197,6 +1248,7 @@ function saveStorageFolder(kind, folder) {
     if (folder === DEFAULT_STORAGE_FOLDERS[kind]) delete cfg[key];
     else cfg[key] = folder;
     writeConfig(cfg);
+    activateSavedStorageFolders(cfg);
     return { ok: true, folder: storageFolderSettings(cfg, kind) };
 }
 
@@ -3112,7 +3164,7 @@ function watchStorageFolder(kind, folder, changed, ignoreEvent) {
     };
 }
 
-ipcMain.handle('transcripts:watch', () => {
+function watchTranscriptsFolder() {
     stopLibraryWatch ??= watchStorageFolder('transcripts', TRANSCRIPTS_FOLDER, rebound => {
         // A replacement volume can reuse both a path and a modification time.
         if (rebound) {
@@ -3122,9 +3174,29 @@ ipcMain.handle('transcripts:watch', () => {
         mainWindow?.webContents.send('transcripts:changed');
     }, filename => Date.now() - lastSelfWrite.at < SELF_WRITE_WINDOW_MS &&
         (!filename || filename === lastSelfWrite.name));
-});
+}
 
+function restartStorageWatches(transcriptsChanged, recordingsChanged) {
+    if (transcriptsChanged) {
+        contentIndex.clear();
+        spokenTurnsIndex.clear();
+        lastSelfWrite = { name: null, at: 0 };
+        if (stopLibraryWatch) {
+            stopLibraryWatch();
+            stopLibraryWatch = null;
+            watchTranscriptsFolder();
+        }
+    }
+    if (recordingsChanged && stopRecordingsWatch) {
+        stopRecordingsWatch();
+        stopRecordingsWatch = null;
+        watchRecordingsFolder();
+    }
+}
+
+ipcMain.handle('transcripts:watch', watchTranscriptsFolder);
 app.on('will-quit', () => {
+    stopStorageChangeTimer();
     stopLibraryWatch?.();
     stopRecordingsWatch?.();
 });
@@ -3483,6 +3555,7 @@ ipcMain.handle('transcripts:create', async (e, payload) => {
             return { ok: false, error: 'Refusing to write to a path outside the managed folders.' };
         }
         writeFileAtomic(filePath, content);
+        registerReadablePath(filePath);
         app.addRecentDocument(filePath);
         return { ok: true, filePath };
     } catch (err) {
@@ -3891,6 +3964,7 @@ ipcMain.handle('transcripts:rename', async (e, filePath, newTitle) => {
             if (transcripts.length + partials.length === 1) customAudioDestination = newRecordingPath(newStem);
         }
         fs.renameSync(filePath, newPath);
+        if (currentFilePath === filePath) registerReadablePath(newPath);
 
         const cfg = readConfig();
         if (cfg.summaryNames?.[filePath]) {
@@ -4510,6 +4584,7 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
             return { ok: false, error: 'Refusing to write to a path outside the managed folders.' };
         }
         writeFileAtomic(filePath, headerLines.join('\n') + '\n\n' + body + (body ? '\n' : ''));
+        registerReadablePath(filePath);
         app.addRecentDocument(filePath);
         // Kept (not deleted) after a successful save: re-transcribing this same
         // wav from the Record tab rewrites the .txt from scratch, and the notes
@@ -4683,7 +4758,7 @@ function makeTranscribeSink(job, updateProgress) {
     };
 }
 
-function recordHandleEvent(event) {
+function recordHandleEvent(event, outputPath) {
     if (event && event.type === 'meetingEnded') { onMeetingEnded('record'); return; }
     if (event && event.type === 'meetingResumed') { cancelAutoStop('record'); return; }
     // Re-anchor notes' elapsed-time origin to when audio capture actually
@@ -4691,6 +4766,12 @@ function recordHandleEvent(event) {
     if (event && event.type === 'recording') {
         recorder.notesStartedAt = Date.now();
         startRecordingReminder('record');
+    }
+    if (event?.type === 'recordSaved' && mainWindow && !mainWindow.isDestroyed() &&
+        !mainWindow.webContents.isDestroyed()) {
+        // The helper can exit before the renderer delivers the auto-queue
+        // request. Hold the old roots until it submits or skips this recording.
+        pendingRecordAutoQueue.add(event.path || outputPath);
     }
     recordSendToRenderer(event);
 }
@@ -4796,10 +4877,14 @@ ipcMain.handle('record:start', async (_e, opts) => {
         outputPath = newRecordingPath(defaultRecordingStem(title));
     } catch (err) { return { ok: false, error: describeFsError(err) }; }
 
-    const spawnRes = spawnHelperWithJsonStdout((evt) => recordHandleEvent(evt));
+    const spawnRes = spawnHelperWithJsonStdout((evt) => recordHandleEvent(evt, outputPath));
     if (!spawnRes.ok) return { ok: false, error: spawnRes.error };
 
-    recorder.proc = spawnRes.proc;
+    const proc = spawnRes.proc;
+    // Node can emit 'exit' before it has drained stdout, including recordSaved.
+    closingRecordHelpers.add(proc);
+    proc.once('close', () => closingRecordHelpers.delete(proc));
+    recorder.proc = proc;
     recorder.outputPath = outputPath;
     recorder.notes = [];
     // Provisional fallback — overwritten precisely once the helper's
@@ -4875,7 +4960,10 @@ ipcMain.handle('record:stop', async () => {
 // `record:transcribe`, checked here rather than left for the queue to discover a
 // drain cycle later, and the same `canReadPath` confinement every
 // renderer-supplied path gets.
-ipcMain.handle('record:autoQueueTranscribe', (_e, filePath, language, participants) => {
+ipcMain.handle('record:autoQueueTranscribe', (e, filePath, language, participants, skip) => {
+    if (!fromMain(e)) return { ok: false, error: 'Forbidden' };
+    pendingRecordAutoQueue.delete(filePath);
+    if (skip === true) return { ok: true };
     if (process.platform !== 'darwin') {
         return { ok: false, error: 'Local transcription is macOS-only.' };
     }
@@ -5243,11 +5331,13 @@ ipcMain.handle('record:showInFinder', (_e, filePath) => {
     return true;
 });
 
-ipcMain.handle('record:watch', () => {
+function watchRecordingsFolder() {
     stopRecordingsWatch ??= watchStorageFolder('recordings', RECORDINGS_FOLDER, () => {
         mainWindow?.webContents.send('record:listChanged');
     });
-});
+}
+
+ipcMain.handle('record:watch', watchRecordingsFolder);
 
 // ─── Pick an external audio file to transcribe ───────────────────────────────
 // Supports anything AVAudioFile can decode on macOS (wav, mp3, m4a, mp4, aac,
@@ -5576,6 +5666,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
         // transcripts:changed is what tells the library this file exists (or
         // changed) at all.
         writeFileAtomic(transcriptPath, content);
+        registerReadablePath(transcriptPath);
         // Keep a partial out of Recent Documents — it isn't a document anyone
         // asked for, it's a salvage file.
         if (!interrupted) {
@@ -6301,7 +6392,8 @@ function updateBusyReason() {
     }
     if (quitFlushing || quitting) return 'The app is shutting down. Try again after restarting.';
     if (updatePendingWork) return 'An operation is starting, saving or downloading. Wait for it to finish, then click Install again.';
-    if (live.proc || live.outputPath || recorder.proc || recorder.outputPath || transcriber.proc) return 'Finish and save the active meeting before installing, then click Install again.';
+    if (live.proc || live.outputPath || recorder.proc || recorder.outputPath || transcriber.proc ||
+        closingRecordHelpers.size || pendingRecordAutoQueue.size) return 'Finish and save the active meeting before installing, then click Install again.';
     if (queue.list().some((job) => job.status === 'queued' || job.status === 'running')) return 'Wait for queued and running jobs to finish, then click Install again.';
     if (LOCAL_MODEL_DOWNLOADS.size) return 'Wait for model downloads to finish, then click Install again.';
     if (isDirty) return 'Save transcript edits before installing, then click Install again.';

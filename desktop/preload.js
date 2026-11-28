@@ -48,6 +48,7 @@ contextBridge.exposeInMainWorld('transcriber', {
     getStorageFolders: () => ipcRenderer.invoke('settings:getStorageFolders'),
     chooseStorageFolder: (kind) => ipcRenderer.invoke('settings:chooseStorageFolder', kind),
     resetStorageFolder: (kind) => ipcRenderer.invoke('settings:resetStorageFolder', kind),
+    onStorageFoldersChanged: (cb) => ipcRenderer.on('settings:storageFoldersChanged', () => cb()),
     getSummarizer:    ()     => ipcRenderer.invoke('settings:getSummarizer'),
     setSummarizer:    (cfg)  => ipcRenderer.invoke('settings:setSummarizer', cfg),
     listLocalModels:   ()     => ipcRenderer.invoke('localModels:list'),
@@ -166,8 +167,8 @@ contextBridge.exposeInMainWorld('recordApi', {
     // Fired the moment a recording is saved. Takes no settings: the model is
     // fixed to large-v3 in main and diarization is always on, so the only thing
     // the renderer decides is the language.
-    autoQueueTranscribe: (filePath, language, participants) =>
-        ipcRenderer.invoke('record:autoQueueTranscribe', filePath, language, participants),
+    autoQueueTranscribe: (filePath, language, participants, skip) =>
+        ipcRenderer.invoke('record:autoQueueTranscribe', filePath, language, participants, skip),
     getInstalledModels: ()       => ipcRenderer.invoke('record:getInstalledModels'),
     deleteModel:        (name)   => ipcRenderer.invoke('record:deleteModel', name),
     onEvent:            (cb)     => ipcRenderer.on('record:event', (_e, evt) => cb(evt)),

@@ -549,7 +549,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>When you press <strong>Stop &amp; save</strong>, system-audio speakers are auto-labeled locally on your Mac. Audio and transcripts go to this session’s folders. To change them, use <strong>Settings → Storage</strong> and restart the app.</span>
+          <span>When you press <strong>Stop &amp; save</strong>, system-audio speakers are auto-labeled locally on your Mac. Choose where audio and transcripts are saved in <strong>Settings → Storage</strong>.</span>
           <button type="button" class="live-diag-toggle" id="live-diag-toggle" aria-expanded="false">Diagnostics</button>
         </footer>
         <pre class="live-diag-panel hidden" id="live-diag-panel" aria-live="polite"></pre>
@@ -1009,7 +1009,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>Transcription runs locally via WhisperKit + SpeakerKit and saves to this session’s transcript folder. To change it, use <strong>Settings → Storage</strong> and restart the app.</span>
+          <span>Transcription runs locally via WhisperKit + SpeakerKit. Choose the destination in <strong>Settings → Storage</strong>.</span>
         </footer>
       </section>
   </div>
@@ -1297,11 +1297,11 @@
 
         <section class="settings-storage" aria-labelledby="settings-storage-heading" aria-describedby="settings-storage-help">
           <h3 class="modal-label" id="settings-storage-heading">Storage</h3>
-          <div id="settings-storage-help" class="settings-radio-sub">Folder choices save immediately. Finish active work, then quit and reopen the app. Recordings, transcripts and Meetings use the folders active at launch. Existing files stay on disk in their original folders.</div>
+          <div id="settings-storage-help" class="settings-radio-sub">Folder changes apply as soon as active recordings and queued jobs finish. Meetings shows the active folders. Existing files stay in their original folders.</div>
           <div class="settings-storage-row" data-storage-folder="recordings">
             <div class="settings-radio-title">Audio recordings folder</div>
             <code data-storage-path></code>
-            <div class="settings-radio-sub hidden" data-storage-active></div>
+            <div class="settings-radio-sub hidden" data-storage-active role="status"></div>
             <div class="settings-storage-actions">
               <button type="button" class="btn btn-ghost" data-storage-choose aria-label="Choose audio recordings folder" disabled>Choose…</button>
               <button type="button" class="btn btn-ghost" data-storage-reset aria-label="Reset audio recordings folder" disabled>Reset</button>
@@ -1311,7 +1311,7 @@
           <div class="settings-storage-row" data-storage-folder="transcripts">
             <div class="settings-radio-title">Transcripts folder</div>
             <code data-storage-path></code>
-            <div class="settings-radio-sub hidden" data-storage-active></div>
+            <div class="settings-radio-sub hidden" data-storage-active role="status"></div>
             <div class="settings-storage-actions">
               <button type="button" class="btn btn-ghost" data-storage-choose aria-label="Choose transcripts folder" disabled>Choose…</button>
               <button type="button" class="btn btn-ghost" data-storage-reset aria-label="Reset transcripts folder" disabled>Reset</button>

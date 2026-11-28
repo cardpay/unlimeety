@@ -184,7 +184,7 @@ the follow-up, export or share it.
 **Library**
 - Grouped by date, full-text search with snippets, live folder watching. Recordings that have no
   transcript yet are ordinary rows in the same list, not a second sidebar.
-- Meetings lists and searches the desktop storage folders active at launch and pairs recordings
+- Meetings lists and searches the active desktop storage folders and pairs recordings
   with their transcripts across those folders.
 - Filter by work left to do, each chip carrying its own count: `All`, `To transcribe` (audio with
   no transcript), `To re-transcribe` (has audio and came from a model less accurate than
@@ -313,9 +313,9 @@ API keys are encrypted with Electron `safeStorage` (Keychain on macOS).
 In **Settings → Storage**, choose the desktop **Audio recordings folder** or **Transcripts
 folder** independently. **Reset** restores that folder's default in Downloads
 (`~/Downloads/Meet_Recordings/` for audio or `~/Downloads/Meet_Transcripts/` for transcripts).
-Choices save immediately. Finish active recordings and jobs before quitting, then reopen the app
-to apply the new folders. Until then, capture and Meetings continue to use the paths active at
-launch. Existing files stay in their original folders.
+Choices apply immediately when the app is idle and automatically after active recordings
+and queued jobs finish. Meetings refreshes when the new folders take effect. Existing files
+stay in their original folders.
 Reconnect an unavailable custom folder before saving to it. Chrome downloads continue to use
 their Downloads location and open in the desktop editor.
 

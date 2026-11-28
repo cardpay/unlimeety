@@ -934,13 +934,16 @@
                 // Consumed here, or recording #2 inherits recording #1's guest
                 // list into an unattended transcript header.
                 state.calendarParticipants = [];
-                if (auto) {
+                const filePath = auto?.filePath || state.outputPath;
+                if (filePath) {
                     const failed = (message) => {
                         setupError.textContent = message || 'Could not start transcription.';
                         setupError.classList.remove('hidden');
                     };
                     Promise.resolve()
-                        .then(() => api.autoQueueTranscribe(auto.filePath, auto.language, auto.participants))
+                        .then(() => api.autoQueueTranscribe(
+                            filePath, auto?.language, auto?.participants, !auto,
+                        ))
                         .then((res) => { if (!res?.ok) failed(res?.error); })
                         // A rejection here means the IPC itself failed — the
                         // handler threw, or the bridge is gone. Silence would

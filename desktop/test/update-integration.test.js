@@ -35,7 +35,8 @@ test('actual main reservation blocks fresh work and allows only editor save/upda
 });
 test('actual main busy reason covers helper-exit-to-save and queued jobs', () => {
     const source = main.slice(main.indexOf('function updateBusyReason()'), main.indexOf('function startUpdates()'));
-    const ctx = vm.createContext({ quitFlushing: false, quitting: false, updatePendingWork: 0, updateFailedNoteWrites: new Map(), live: { outputPath: '/fixture/pending.wav' }, recorder: {}, transcriber: {}, queue: { list: () => [] }, LOCAL_MODEL_DOWNLOADS: new Map(), isDirty: false });
+    const ctx = vm.createContext({ quitFlushing: false, quitting: false, updatePendingWork: 0, updateFailedNoteWrites: new Map(), live: { outputPath: '/fixture/pending.wav' }, recorder: {}, transcriber: {}, queue: { list: () => [] }, LOCAL_MODEL_DOWNLOADS: new Map(), isDirty: false,
+        pendingRecordAutoQueue: new Set(), closingRecordHelpers: new Set() });
     vm.runInContext(source, ctx); assert.match(ctx.updateBusyReason(), /Finish and save/);
     ctx.live.outputPath = null; ctx.queue.list = () => [{ status: 'queued' }]; assert.match(ctx.updateBusyReason(), /queued/);
     ctx.queue.list = () => []; ctx.isDirty = true; assert.match(ctx.updateBusyReason(), /Save transcript/);
@@ -63,6 +64,7 @@ test('failed meeting-note sidecar writes block updates until the exact snapshot 
     const pending = new Map([['/fixture/session.notes.json', 'fixture notes']]); const writes = [];
     const ctx = vm.createContext({ quitFlushing: false, quitting: false, updatePendingWork: 0, updateFailedNoteWrites: pending,
         live: {}, recorder: {}, transcriber: {}, queue: { list: () => [] }, LOCAL_MODEL_DOWNLOADS: new Map(), isDirty: false,
+        pendingRecordAutoQueue: new Set(), closingRecordHelpers: new Set(),
         canWritePath: () => false, writeFileAtomic: (file, data) => writes.push({ file, data }) });
     vm.runInContext(source, ctx); assert.match(ctx.updateBusyReason(), /notes could not be saved/); assert.equal(pending.size, 1);
     ctx.canWritePath = () => true; assert.equal(ctx.updateBusyReason(), null);

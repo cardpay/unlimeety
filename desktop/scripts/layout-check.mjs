@@ -30,7 +30,7 @@ requireNode22('check:layout');
 
 const DESKTOP = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = debugPort();
-const EXPECTED_ROWS = 35;
+const EXPECTED_ROWS = 36;
 const EPS = 1.5; // sub-pixel layout slack
 
 const results = [];
@@ -149,7 +149,7 @@ const rendered = (r) => r.width > 0 && r.height > 0;
 const fmt = (r) => `top ${Math.round(r.top)}, bottom ${Math.round(r.bottom)}, `
     + `left ${Math.round(r.left)}, right ${Math.round(r.right)}`;
 
-async function run(evaluate, cdp) {
+async function run(evaluate, cdp, storageFixture) {
     await evaluate(HELPERS);
 
     // Block If: the popover fix is CSS anchor positioning or nothing.
@@ -205,6 +205,42 @@ async function run(evaluate, cdp) {
                 details.rows.every(row => row.pathShown && row.chooseEnabled && row.resetShown && row.visible),
             JSON.stringify(details),
         ];
+    });
+    await row('Reset switches transcript storage and refreshes an active search without relaunching', async () => {
+        const details = await evaluate(`
+            const { customFile, defaultFile, defaultFolder } = ${JSON.stringify(storageFixture)};
+            const modal = document.getElementById('settings-modal');
+            const folder = modal.querySelector('[data-storage-folder="transcripts"]');
+            const search = document.getElementById('meeting-search');
+            const listed = path => Boolean(document.querySelector('[data-meeting-id="' + CSS.escape(path) + '"]'));
+            const waitFor = async (predicate) => {
+                for (let i = 0; i < 120; i++) {
+                    if (predicate()) return true;
+                    await new Promise(resolve => setTimeout(resolve, 25));
+                }
+                return false;
+            };
+            try {
+                __lc.showTab('editor');
+                search.value = 'storageverificationmarker';
+                search.dispatchEvent(new Event('input'));
+                const before = await waitFor(() => listed(customFile) && !listed(defaultFile));
+                document.getElementById('btn-settings').click();
+                await waitFor(() => !modal.classList.contains('hidden'));
+                folder.querySelector('[data-storage-reset]').click();
+                const applied = await waitFor(() => folder.querySelector('[data-storage-path]').textContent === defaultFolder
+                    && folder.querySelector('[data-storage-active]').classList.contains('hidden'));
+                document.getElementById('settings-close').click();
+                const after = await waitFor(() => listed(defaultFile) && !listed(customFile));
+                const created = await window.transcriber.createTranscript({ title: 'New storage fixture', content: 'Sample text' });
+                return { before, applied, after, created: created?.ok && created.filePath.startsWith(defaultFolder) };
+            } finally {
+                search.value = '';
+                search.dispatchEvent(new Event('input'));
+                document.getElementById('settings-close').click();
+            }
+        `);
+        return [Object.values(details).every(Boolean), JSON.stringify(details)];
     });
 
     // ── Row: form fits (tall window) ────────────────────────────────────────
@@ -554,9 +590,17 @@ let cdp;
 let child;
 
 try {
+    const scratchHome = path.join(userData, 'home');
     const recordingsFolder = path.join(userData, 'Audio recordings');
     const transcriptsFolder = path.join(userData, 'Transcripts');
-    await Promise.all([mkdir(recordingsFolder), mkdir(transcriptsFolder)]);
+    const defaultFolder = path.join(scratchHome, 'Downloads', 'Meet_Transcripts');
+    const customFile = path.join(transcriptsFolder, 'Custom folder fixture.txt');
+    const defaultFile = path.join(defaultFolder, 'Default folder fixture.txt');
+    await Promise.all([mkdir(recordingsFolder), mkdir(transcriptsFolder), mkdir(defaultFolder, { recursive: true })]);
+    await Promise.all([
+        writeFile(customFile, 'Meeting: Custom folder fixture\n\nstorageverificationmarker\n'),
+        writeFile(defaultFile, 'Meeting: Default folder fixture\n\nstorageverificationmarker\n'),
+    ]);
     await writeFile(path.join(userData, 'config.json'), JSON.stringify({
         recordingsFolder, transcriptsFolder, autoDetect: { enabled: false },
     }));
@@ -568,7 +612,10 @@ try {
         '--disable-backgrounding-occluded-windows',
         `--remote-debugging-port=${PORT}`,
         `--user-data-dir=${userData}`,
-    ], { stdio: ['ignore', 'ignore', 'inherit'] });
+    ], {
+        env: { ...process.env, HOME: scratchHome, USERPROFILE: scratchHome },
+        stdio: ['ignore', 'ignore', 'inherit'],
+    });
     // Without these, a missing binary throws outside the try and an early exit
     // burns the full startup timeout before reporting something unrelated.
     child.on('error', (err) => { childExited.done = `spawn failed: ${err.message}`; });
@@ -592,7 +639,7 @@ try {
     if (!(await waitForRenderer(evaluate))) {
         check('renderer ready', false, 'document never finished loading in 20s');
     } else {
-        await run(evaluate, cdp);
+        await run(evaluate, cdp, { customFile, defaultFile, defaultFolder });
     }
 } catch (err) {
     check('harness', false, err.message);

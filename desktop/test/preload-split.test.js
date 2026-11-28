@@ -145,7 +145,7 @@ const GUARDED_CHANNELS = [
     'settings:getAutoStop', 'settings:setAutoStop',
     'transcripts:delete', 'transcripts:deleteTranscriptOnly', 'transcripts:deleteSummaryOnly',
     'transcripts:deleteAudioOnly', 'transcripts:create', 'transcripts:enhance', 'transcripts:rename',
-    'record:delete', 'record:deleteMany', 'record:rename', 'record:deleteModel',
+    'record:delete', 'record:deleteMany', 'record:rename', 'record:deleteModel', 'record:autoQueueTranscribe',
 ];
 
 test(`every guarded channel's handler checks fromMain(e) (${GUARDED_CHANNELS.length} channels)`, () => {

@@ -384,16 +384,17 @@ test('record:autoQueueTranscribe surfaces an error instead of throwing when queu
     const at = MAIN.indexOf(marker);
     assert.notStrictEqual(at, -1, 'record:autoQueueTranscribe handler not found in main.js');
     const fnSrc = sliceBracesForTest(MAIN, at + marker.length);
-    const factory = new Function('process', 'canReadPath', 'queueAutoTranscribe', `return ${fnSrc};`);
+    const factory = new Function('process', 'canReadPath', 'queueAutoTranscribe', 'fromMain',
+        'pendingRecordAutoQueue', `return ${fnSrc};`);
 
     const darwin = { platform: 'darwin' };
-    const handlerReturningNull = factory(darwin, () => true, () => null);
+    const handlerReturningNull = factory(darwin, () => true, () => null, () => true, new Set());
     assert.deepStrictEqual(
         handlerReturningNull(null, '/rec/empty.wav', 'en', []),
         { ok: false, error: 'Recording is empty or too short to transcribe.' },
     );
 
-    const handlerReturningJob = factory(darwin, () => true, () => ({ id: 'job1' }));
+    const handlerReturningJob = factory(darwin, () => true, () => ({ id: 'job1' }), () => true, new Set());
     assert.deepStrictEqual(handlerReturningJob(null, '/rec/real.wav', 'en', []), { ok: true, jobId: 'job1' });
 });
 

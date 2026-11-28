@@ -27,17 +27,30 @@ const setup = new Function(
     'fs', 'path', 'os', 'app', 'dialog', 'mainWindow', 'ipcMain', 'fileURLToPath', 'pathToFileURL', 'process',
     'spawnHelperWithJsonStdout',
     `
+    ${MAIN.slice(MAIN.indexOf('let updateGate = null;'), MAIN.indexOf("app.on('before-quit', (event)"))}
     ${MAIN.slice(MAIN.indexOf('const DEFAULT_STORAGE_FOLDERS'), MAIN.indexOf('// ─── Job queue'))}
     const NODE_ERRNO_MESSAGE_RE = /^[A-Z][A-Z0-9]+:.+,\\s+\\w+\\s+'/;
     const OPEN_ALLOWED_EXT = new Set(['.txt', '.md']);
     ${MAIN.match(/const AUDIO_EXTS = [^\n]+/)[0]}
     ${MAIN.match(/const WHISPER_MODEL_RE = [^\n]+/)[0]}
     const allowedReadPaths = new Set();
+    const contentIndex = new Map();
     const spokenTurnsIndex = new Map();
+    const SELF_WRITE_WINDOW_MS = 500;
+    let stopLibraryWatch;
+    let stopRecordingsWatch;
+    const quitting = false;
+    const quitFlushing = false;
+    const currentFilePath = null;
+    let jobs = [];
     const recorder = { outputPath: null };
     const live = { outputPath: null };
     const transcriber = {};
-    const queue = { submit() {} };
+    const queue = { list: () => jobs, submit(type, filePath) {
+        const job = { id: 'test-job', filePath, type, status: 'queued' };
+        jobs.push(job);
+        return job;
+    } };
     let lastSelfWrite;
     function findExistingSummaryPath() { return null; }
     function liveModelDir() { return '/mock-models'; }
@@ -46,10 +59,13 @@ const setup = new Function(
     function buildNoteBlocks() { return []; }
     function formatHms() { return '00:00'; }
     function humanizeSpeakerLabel(name) { return name; }
+    function recordSendToRenderer(event) { mainWindow.webContents.send('record:event', event); }
     function interleaveNotes(blocks) { return blocks.map(item => item.block).join('\\n'); }
     ${[
         'configPath', 'readConfig', 'writeConfig', 'writeFileAtomic', 'describeFsError',
         'absoluteStoragePath', 'configuredStorageFolder', 'initializeStorageFolders',
+        'stopStorageChangeTimer', 'applyPendingStorageFolders', 'activateSavedStorageFolders',
+        'restartStorageWatches', 'watchTranscriptsFolder', 'watchRecordingsFolder',
         'customStorageActive', 'storagePathOccupied',
         'storageFolderUsable', 'createDefaultStorageFolder', 'requireStorageFolder',
         'storageFolderSettings', 'saveStorageFolder', 'fromMain',
@@ -62,15 +78,20 @@ const setup = new Function(
         'notesSidecarPath', 'newRecordingPath', 'isRecordingPathTaken', 'watchStorageFolder',
         'withRecordingSource', 'recordingSourceValue', 'setHeaderLine', 'moveNotesSidecar',
         'removeNotesSidecar', 'usesManagedRecordingSidecar', 'registerReadablePath', 'mergeParticipants',
+        'queueAutoTranscribe', 'recordHandleEvent',
     ].map(name => sourceBlock(`function ${name}(`)).join('\n')}
     ${sourceBlock('async function runRecordTranscribeJob(')}
     ${['settings:getStorageFolders', 'settings:chooseStorageFolder', 'settings:resetStorageFolder',
-        'transcripts:create', 'record:list', 'record:rename', 'transcripts:rename', 'transcripts:delete']
+        'transcripts:create', 'record:list', 'record:rename', 'transcripts:rename', 'transcripts:delete',
+        'record:autoQueueTranscribe']
         .map(channel => sourceBlock(`ipcMain.handle('${channel}'`) + ');')
         .join('\n')}
     initializeStorageFolders();
     return { canReadPath, canWritePath, parseProtocolUrl, requireStorageFolder,
         findRelatedAudioPaths, newRecordingPath, runRecordTranscribeJob, watchStorageFolder, registerReadablePath,
+        live, recorder, recordHandleEvent, closingRecordHelpers, watchTranscriptsFolder, watchRecordingsFolder,
+        setJobs(next) { jobs = next; },
+        stop() { stopStorageChangeTimer(); stopLibraryWatch?.(); stopRecordingsWatch?.(); },
         get active() { return { transcripts: TRANSCRIPTS_FOLDER, recordings: RECORDINGS_FOLDER }; } };
     `,
 );
@@ -91,7 +112,10 @@ function fixture(t, config) {
     if (config) fs.writeFileSync(configPath, JSON.stringify(config));
 
     const frame = {};
-    const window = { webContents: { mainFrame: frame } };
+    const messages = [];
+    const window = { isDestroyed: () => false, webContents: {
+        mainFrame: frame, isDestroyed: () => false, send: (channel, data) => messages.push([channel, data]),
+    } };
     const main = { sender: window.webContents, senderFrame: frame };
     const panel = { sender: {} };
     const subframe = { sender: main.sender, senderFrame: {} };
@@ -132,10 +156,11 @@ function fixture(t, config) {
             };
             return { ok: true, proc };
         });
+        t.after(content.stop);
         return { content, call: (channel, event = main, ...args) => handlers.get(channel)(event, ...args) };
     }
     return {
-        root, defaults, custom, launch, main, panel, subframe, dialogCalls,
+        root, defaults, custom, launch, main, panel, subframe, dialogCalls, messages,
         select: folder => { pick = { canceled: false, filePaths: [folder] }; },
         cancel: () => { pick = { canceled: true, filePaths: [] }; },
         failWrite: () => { failWrite = true; },
@@ -164,36 +189,81 @@ test('the original Downloads folders are the defaults for absent and malformed o
     assert.equal(path.dirname(result.filePath), f.defaults.transcripts);
 });
 
-test('picker and reset persist each choice independently and take effect only on launch', async (t) => {
+test('picker and reset persist each choice independently and update active storage immediately', async (t) => {
     const f = fixture(t, { glossary: 'existing' });
     const first = f.launch();
     f.select(f.custom.recordings);
     const audio = await first.call('settings:chooseStorageFolder', f.main, 'recordings', '/ignored');
     assert.deepEqual(audio, { ok: true, folder: {
-        path: f.custom.recordings, isDefault: false, unavailable: false, activePath: f.defaults.recordings,
+        path: f.custom.recordings, isDefault: false, unavailable: false,
     } });
     assert.deepEqual(f.dialogCalls[0][1].properties, ['openDirectory', 'createDirectory']);
     assert.deepEqual(f.readConfig(), { recordingsFolder: f.custom.recordings, glossary: 'existing' });
 
+    const oldSession = await first.call('transcripts:create', f.main, { title: 'Before change', content: 'Hello' });
+    assert.equal(path.dirname(oldSession.filePath), f.defaults.transcripts);
     f.select(f.custom.transcripts);
     assert.equal((await first.call('settings:chooseStorageFolder', f.main, 'transcripts')).ok, true);
-    assert.deepEqual(first.content.active, f.defaults);
-    assert.equal(first.call('settings:getStorageFolders').transcripts.path, f.custom.transcripts);
-    const oldSession = await first.call('transcripts:create', f.main, { title: 'Before restart', content: 'Hello' });
-    assert.equal(path.dirname(oldSession.filePath), f.defaults.transcripts);
-
-    const relaunched = f.launch();
-    assert.deepEqual(relaunched.content.active, f.custom);
-    const newSession = await relaunched.call('transcripts:create', f.main, { title: 'After restart', content: 'Hello' });
+    assert.deepEqual(first.content.active, f.custom);
+    const newSession = await first.call('transcripts:create', f.main, { title: 'After change', content: 'Hello' });
     assert.equal(path.dirname(newSession.filePath), f.custom.transcripts);
-    const reset = relaunched.call('settings:resetStorageFolder', f.main, 'recordings');
+    assert.equal(first.content.canWritePath(oldSession.filePath), true, 'the just-created transcript can still open and save');
+    const reset = first.call('settings:resetStorageFolder', f.main, 'recordings');
     assert.deepEqual(reset, { ok: true, folder: {
-        path: f.defaults.recordings, isDefault: true, unavailable: false, activePath: f.custom.recordings,
+        path: f.defaults.recordings, isDefault: true, unavailable: false,
     } });
-    assert.deepEqual(relaunched.content.active, f.custom);
+    assert.deepEqual(first.content.active, { ...f.custom, recordings: f.defaults.recordings });
     assert.deepEqual(f.readConfig(), { transcriptsFolder: f.custom.transcripts, glossary: 'existing' });
     assert.deepEqual(f.launch().content.active, { ...f.custom, recordings: f.defaults.recordings });
     assert.ok(fs.existsSync(oldSession.filePath) && fs.existsSync(newSession.filePath));
+});
+
+test('both folders wait for Live save, recorder handoff and queued work, then switch automatically', async (t) => {
+    const f = fixture(t, {});
+    const { call, content } = f.launch();
+    const pathInOldFolder = path.join(f.defaults.recordings, 'Meeting.wav');
+    fs.mkdirSync(f.defaults.recordings, { recursive: true });
+    fs.writeFileSync(pathInOldFolder, Buffer.alloc(128));
+    content.live.outputPath = pathInOldFolder;
+    f.select(f.custom.transcripts);
+    assert.equal((await call('settings:chooseStorageFolder', f.main, 'transcripts')).folder.activePath, f.defaults.transcripts);
+    f.select(f.custom.recordings);
+    assert.equal((await call('settings:chooseStorageFolder', f.main, 'recordings')).folder.activePath, f.defaults.recordings);
+    assert.deepEqual(content.active, f.defaults, 'Live still owns its WAV after its helper exits');
+
+    const closingHelper = {};
+    content.closingRecordHelpers.add(closingHelper);
+    content.live.outputPath = null;
+    assert.deepEqual(call('settings:getStorageFolders').recordings.activePath, f.defaults.recordings);
+    content.recordHandleEvent({ type: 'recordSaved', path: pathInOldFolder }, pathInOldFolder);
+    content.closingRecordHelpers.delete(closingHelper);
+    assert.equal(call('settings:getStorageFolders').transcripts.activePath, f.defaults.transcripts);
+    assert.equal(call('record:autoQueueTranscribe', f.main, pathInOldFolder, 'en', []).ok, true);
+    assert.equal(call('settings:getStorageFolders').transcripts.activePath, f.defaults.transcripts);
+    assert.deepEqual(content.active, f.defaults, 'the job was queued against the old roots');
+
+    content.setJobs([{ status: 'running' }]);
+    assert.equal(call('settings:getStorageFolders').recordings.activePath, f.defaults.recordings);
+    content.setJobs([{ status: 'done' }]);
+    for (let i = 0; i < 25 && content.active.recordings !== f.custom.recordings; i++) await delay(40);
+    assert.deepEqual(content.active, f.custom);
+    assert.equal(call('settings:getStorageFolders').recordings.activePath, undefined);
+    assert.ok(f.messages.some(([event]) => event === 'settings:storageFoldersChanged'));
+    assert.ok(fs.existsSync(pathInOldFolder));
+});
+
+test('skipping a short recording releases the handoff before the next operation', async (t) => {
+    const f = fixture(t);
+    const { call, content } = f.launch();
+    const wav = path.join(f.defaults.recordings, 'Short.wav');
+    content.recordHandleEvent({ type: 'recordSaved' }, wav);
+    f.select(f.custom.transcripts);
+    assert.equal((await call('settings:chooseStorageFolder', f.main, 'transcripts')).folder.activePath, f.defaults.transcripts);
+    assert.equal(call('record:autoQueueTranscribe', f.panel, wav, '', [], true).error, 'Forbidden');
+    assert.equal(content.active.transcripts, f.defaults.transcripts);
+    assert.equal(call('record:autoQueueTranscribe', f.main, wav, '', [], true).ok, true);
+    const result = await call('transcripts:create', f.main, { title: 'Next meeting', content: 'Hello' });
+    assert.equal(path.dirname(result.filePath), f.custom.transcripts);
 });
 
 test('cancel, unusable picks and failed config saves preserve the previous choice', async (t) => {

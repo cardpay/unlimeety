@@ -1565,8 +1565,11 @@ function recordingsSignature(recs) {
   return (recs || []).map((r) => `${r?.filePath}|${r?.hasTranscript ? 1 : 0}`).join("\n");
 }
 let lastRecordingsSig = null;
+let libraryRequest = 0;
+let libraryStorageRevision = 0;
 
 async function loadLibrary(prefetchedRecs) {
+  const request = ++libraryRequest;
   // Two sources, one list. `record:list` already returns every field a card
   // needs, so the union happens here rather than inside `transcripts:list` —
   // which would mean a second wav scan and a changed contract for its four
@@ -1576,6 +1579,7 @@ async function loadLibrary(prefetchedRecs) {
     // A failing recordings scan must cost the recordings, not the whole library.
     prefetchedRecs || (recApi ? recApi.list().catch(() => []) : []),
   ]);
+  if (request !== libraryRequest) return;
   lastRecordingsSig = recordingsSignature(recs);
   meetings = mergeMeetings(items, recs);
   // Drop selections for recordings that left the disk, so the batch CTA never
@@ -3773,22 +3777,24 @@ const btnMeetingNew = document.getElementById("btn-meeting-new");
 
 if (btnMeetingNew) btnMeetingNew.addEventListener("click", openNewModal);
 
+async function refreshMeetingSearch() {
+  searchQuery = (meetingSearchInput?.value || "").trim().toLowerCase();
+  const token = ++searchToken;
+  if (searchQuery.length >= 2) {
+    const matches = await api.searchTranscripts(searchQuery);
+    if (token !== searchToken) return;
+    contentMatches = new Map((matches || []).map((r) => [r.filePath, r.snippet]));
+  } else {
+    contentMatches = new Map();
+  }
+  renderMeetings();
+}
+
 if (meetingSearchInput) {
   meetingSearchInput.addEventListener("input", () => {
     meetingSearchClear?.classList.toggle("hidden", !meetingSearchInput.value);
     clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = setTimeout(async () => {
-      searchQuery = meetingSearchInput.value.trim().toLowerCase();
-      const token = ++searchToken;
-      if (searchQuery.length >= 2) {
-        const matches = await api.searchTranscripts(searchQuery);
-        if (token !== searchToken) return; // a newer query superseded this one
-        contentMatches = new Map((matches || []).map((r) => [r.filePath, r.snippet]));
-      } else {
-        contentMatches = new Map();
-      }
-      renderMeetings();
-    }, 150);
+    searchDebounceTimer = setTimeout(refreshMeetingSearch, 150);
   });
 }
 
@@ -3823,8 +3829,9 @@ recApi?.onListChanged(async () => {
   // several times a second for as long as it runs. Only the file set matters
   // here; reloading on a growing wav would re-read every transcript on disk and
   // rebuild the whole list, over and over, for a card that did not change.
+  const revision = libraryStorageRevision;
   const recs = await recApi.list().catch(() => []);
-  if (recordingsSignature(recs) === lastRecordingsSig) return;
+  if (revision !== libraryStorageRevision || recordingsSignature(recs) === lastRecordingsSig) return;
   loadLibrary(recs);
 });
 
@@ -5157,6 +5164,7 @@ const storageFolderRows = Array.from(document.querySelectorAll("[data-storage-fo
 }));
 let localModelsState = null;
 let selectedLocalModelId = "";
+let storageSettingsRequest = 0;
 
 function showStorageFolderError(row, message) {
   row.error.textContent = message;
@@ -5165,45 +5173,60 @@ function showStorageFolderError(row, message) {
 
 function renderStorageFolder(row, folder) {
   row.path.textContent = folder.path;
-  row.active.textContent = folder.activePath ? `In use now · ${folder.activePath}` : "";
+  row.active.textContent = folder.activePath ? `In use until current work finishes · ${folder.activePath}` : "";
   row.active.classList.toggle("hidden", !folder.activePath);
-  row.choose.disabled = false;
-  row.reset.disabled = folder.isDefault;
+  row.isDefault = folder.isDefault;
+  row.choose.disabled = Boolean(row.changing);
+  row.reset.disabled = row.changing || row.isDefault;
   showStorageFolderError(row, folder.unavailable ? "This folder is unavailable or not writable." : "");
 }
 
 async function loadStorageFolderSettings() {
+  const request = ++storageSettingsRequest;
   try {
     const result = await api.getStorageFolders();
+    if (request !== storageSettingsRequest) return;
     if (!result?.ok) throw new Error(result?.error || "Could not load storage folders.");
     for (const row of storageFolderRows) renderStorageFolder(row, result[row.kind]);
   } catch (error) {
+    if (request !== storageSettingsRequest) return;
     for (const row of storageFolderRows) showStorageFolderError(row, error.message);
   }
 }
 
 async function changeStorageFolder(row, change) {
-  const resetDisabled = row.reset.disabled;
+  row.changing = true;
   row.choose.disabled = true;
   row.reset.disabled = true;
   try {
     const result = await change(row.kind);
     if (result?.ok) {
-      renderStorageFolder(row, result.folder);
+      await loadStorageFolderSettings();
       return;
     }
     if (!result?.canceled) showStorageFolderError(row, result?.error || "Could not save the folder setting.");
   } catch {
     showStorageFolderError(row, "Could not save the folder setting.");
+  } finally {
+    row.changing = false;
+    row.choose.disabled = false;
+    row.reset.disabled = row.isDefault;
   }
-  row.choose.disabled = false;
-  row.reset.disabled = resetDisabled;
 }
 
 for (const row of storageFolderRows) {
   row.choose.addEventListener("click", () => changeStorageFolder(row, api.chooseStorageFolder));
   row.reset.addEventListener("click", () => changeStorageFolder(row, api.resetStorageFolder));
 }
+
+api.onStorageFoldersChanged(() => {
+  ++libraryStorageRevision;
+  clearTimeout(searchDebounceTimer);
+  contentMatches.clear();
+  refreshMeetingSearch();
+  loadLibrary();
+  if (!settingsModal.classList.contains("hidden")) loadStorageFolderSettings();
+});
 
 function updateSettingsSections() {
   const provider = document.querySelector(
