@@ -549,7 +549,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>When you press <strong>Stop &amp; save</strong>, system-audio speakers are auto-labeled and the transcript is saved to <code>~/Downloads/Meet_Transcripts/</code>. Everything is processed locally on your Mac.</span>
+          <span>When you press <strong>Stop &amp; save</strong>, system-audio speakers are auto-labeled locally on your Mac. Audio and transcripts go to this session’s folders. To change them, use <strong>Settings → Storage</strong> and restart the app.</span>
           <button type="button" class="live-diag-toggle" id="live-diag-toggle" aria-expanded="false">Diagnostics</button>
         </footer>
         <pre class="live-diag-panel hidden" id="live-diag-panel" aria-live="polite"></pre>
@@ -758,7 +758,7 @@
             </div>
           </div>
         </div>
-        <div class="record-rec-footer">ⓘ Audio streams directly to disk — no live transcription while you record. On Stop &amp; save, a large-v3 transcription with speaker diarization starts automatically in the language above; it runs locally and ignores the batch settings screen. An Enhance pass follows through your configured summarizer. Watch both in the queue panel.</div>
+        <div class="record-rec-footer">ⓘ Audio streams to this session’s audio folder. On Stop &amp; save, a local large-v3 transcription with speaker diarization starts automatically in the language above. An Enhance pass follows through your configured summarizer. Watch both in the queue panel.</div>
       </section>
 
       </div>
@@ -1009,7 +1009,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>Transcription runs locally via WhisperKit + SpeakerKit. The result will be saved to <code>~/Downloads/Meet_Transcripts/</code>.</span>
+          <span>Transcription runs locally via WhisperKit + SpeakerKit and saves to this session’s transcript folder. To change it, use <strong>Settings → Storage</strong> and restart the app.</span>
         </footer>
       </section>
   </div>
@@ -1294,6 +1294,31 @@
           <span class="settings-radio-title">Auto-stop when the meeting ends</span>
           <span class="settings-radio-sub">For online calls recorded with mic + system audio. Shows a 15 s countdown you can cancel.</span>
         </label>
+
+        <section class="settings-storage" aria-labelledby="settings-storage-heading" aria-describedby="settings-storage-help">
+          <h3 class="modal-label" id="settings-storage-heading">Storage</h3>
+          <div id="settings-storage-help" class="settings-radio-sub">Folder choices save immediately. Finish active work, then quit and reopen the app. Recordings, transcripts and Meetings use the folders active at launch. Existing files stay on disk in their original folders.</div>
+          <div class="settings-storage-row" data-storage-folder="recordings">
+            <div class="settings-radio-title">Audio recordings folder</div>
+            <code data-storage-path></code>
+            <div class="settings-radio-sub hidden" data-storage-active></div>
+            <div class="settings-storage-actions">
+              <button type="button" class="btn btn-ghost" data-storage-choose aria-label="Choose audio recordings folder" disabled>Choose…</button>
+              <button type="button" class="btn btn-ghost" data-storage-reset aria-label="Reset audio recordings folder" disabled>Reset</button>
+            </div>
+            <div class="modal-error-text hidden" data-storage-error role="status"></div>
+          </div>
+          <div class="settings-storage-row" data-storage-folder="transcripts">
+            <div class="settings-radio-title">Transcripts folder</div>
+            <code data-storage-path></code>
+            <div class="settings-radio-sub hidden" data-storage-active></div>
+            <div class="settings-storage-actions">
+              <button type="button" class="btn btn-ghost" data-storage-choose aria-label="Choose transcripts folder" disabled>Choose…</button>
+              <button type="button" class="btn btn-ghost" data-storage-reset aria-label="Reset transcripts folder" disabled>Reset</button>
+            </div>
+            <div class="modal-error-text hidden" data-storage-error role="status"></div>
+          </div>
+        </section>
 
         <label class="modal-label" style="margin-top:18px" for="settings-glossary">Domain glossary</label>
         <div id="settings-glossary-help" class="settings-radio-sub" style="margin-bottom:8px">

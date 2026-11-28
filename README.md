@@ -184,6 +184,8 @@ the follow-up, export or share it.
 **Library**
 - Grouped by date, full-text search with snippets, live folder watching. Recordings that have no
   transcript yet are ordinary rows in the same list, not a second sidebar.
+- Meetings lists and searches the desktop storage folders active at launch and pairs recordings
+  with their transcripts across those folders.
 - Filter by work left to do, each chip carrying its own count: `All`, `To transcribe` (audio with
   no transcript), `To re-transcribe` (has audio and came from a model less accurate than
   `large-v3` — a transcript with no `Model:` line is never queued), `To enhance` (has spoken turns,
@@ -212,7 +214,7 @@ the follow-up, export or share it.
 
 - Dark, Light or System (follow the OS), in **Settings → Appearance** — alongside the date order
   (day-first / month-first) and the 24- or 12-hour clock every card and header stamp uses.
-- Settings in full: Summarizer · Appearance · Calendars · Recording · Domain glossary, with the
+- Settings in full: Summarizer · Appearance · Calendars · Recording · Storage · Domain glossary, with the
   running version at the foot.
 
 **Models**
@@ -307,6 +309,15 @@ API keys are encrypted with Electron `safeStorage` (Keychain on macOS).
 
   ![The Record tab's start screen: language, microphone and system-audio toggles, an optional title with calendar prefill, and Start recording](docs/screenshot-record-light.png)
 - **Chrome extension** (Google Meet only, uses Meet's captions): join a call → the **Unlimeety** panel appears bottom-right → pick a language (Russian / English / Serbian) → click **record**. On **Save** or when you leave the call, the transcript lands in `~/Downloads/Meet_Transcripts/` and opens in the desktop app. Note that **Auto-start recording is on by default** — it begins the moment the call looks active, and switches Meet's captions on to do it. Untick it in the panel if you want the record button to be the only thing that ever starts a recording.
+
+In **Settings → Storage**, choose the desktop **Audio recordings folder** or **Transcripts
+folder** independently. **Reset** restores that folder's default in Downloads
+(`~/Downloads/Meet_Recordings/` for audio or `~/Downloads/Meet_Transcripts/` for transcripts).
+Choices save immediately. Finish active recordings and jobs before quitting, then reopen the app
+to apply the new folders. Until then, capture and Meetings continue to use the paths active at
+launch. Existing files stay in their original folders.
+Reconnect an unavailable custom folder before saving to it. Chrome downloads continue to use
+their Downloads location and open in the desktop editor.
 
 **Then, in the app:** edit the transcript, bind real names to speakers, re-transcribe with a better
 model, **Summarize** into `<name>.summary.md` (YAML frontmatter + Markdown, Obsidian-friendly), chat

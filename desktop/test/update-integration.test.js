@@ -126,7 +126,8 @@ test('production quit guard vetoes ordinary quit during native commitment and pe
         isCommitted: () => committed, canRestart: () => allowed, abort: () => aborted++,
     } });
     const start = main.indexOf("app.on('before-quit', (event)");
-    vm.runInContext(main.slice(start, main.indexOf('const TRANSCRIPTS_FOLDER', start)), ctx);
+    const end = main.indexOf('\n});', start) + '\n});'.length;
+    vm.runInContext(main.slice(start, end), ctx);
     handler({ preventDefault: () => prevented++ }); assert.equal(prevented, 1); assert.equal(aborted, 0);
     allowed = true; handler({ preventDefault: () => prevented++ }); assert.equal(prevented, 1);
     committed = false; handler({ preventDefault: () => prevented++ }); assert.equal(aborted, 2);

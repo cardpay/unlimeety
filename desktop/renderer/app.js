@@ -5147,8 +5147,63 @@ const settingsPresetBtns = document.querySelectorAll(".settings-preset");
 const settingsProviderRadios = document.querySelectorAll(
   'input[name="settings-provider"]',
 );
+const storageFolderRows = Array.from(document.querySelectorAll("[data-storage-folder]"), (row) => ({
+  kind: row.dataset.storageFolder,
+  path: row.querySelector("[data-storage-path]"),
+  active: row.querySelector("[data-storage-active]"),
+  error: row.querySelector("[data-storage-error]"),
+  choose: row.querySelector("[data-storage-choose]"),
+  reset: row.querySelector("[data-storage-reset]"),
+}));
 let localModelsState = null;
 let selectedLocalModelId = "";
+
+function showStorageFolderError(row, message) {
+  row.error.textContent = message;
+  row.error.classList.toggle("hidden", !message);
+}
+
+function renderStorageFolder(row, folder) {
+  row.path.textContent = folder.path;
+  row.active.textContent = folder.activePath ? `In use now · ${folder.activePath}` : "";
+  row.active.classList.toggle("hidden", !folder.activePath);
+  row.choose.disabled = false;
+  row.reset.disabled = folder.isDefault;
+  showStorageFolderError(row, folder.unavailable ? "This folder is unavailable or not writable." : "");
+}
+
+async function loadStorageFolderSettings() {
+  try {
+    const result = await api.getStorageFolders();
+    if (!result?.ok) throw new Error(result?.error || "Could not load storage folders.");
+    for (const row of storageFolderRows) renderStorageFolder(row, result[row.kind]);
+  } catch (error) {
+    for (const row of storageFolderRows) showStorageFolderError(row, error.message);
+  }
+}
+
+async function changeStorageFolder(row, change) {
+  const resetDisabled = row.reset.disabled;
+  row.choose.disabled = true;
+  row.reset.disabled = true;
+  try {
+    const result = await change(row.kind);
+    if (result?.ok) {
+      renderStorageFolder(row, result.folder);
+      return;
+    }
+    if (!result?.canceled) showStorageFolderError(row, result?.error || "Could not save the folder setting.");
+  } catch {
+    showStorageFolderError(row, "Could not save the folder setting.");
+  }
+  row.choose.disabled = false;
+  row.reset.disabled = resetDisabled;
+}
+
+for (const row of storageFolderRows) {
+  row.choose.addEventListener("click", () => changeStorageFolder(row, api.chooseStorageFolder));
+  row.reset.addEventListener("click", () => changeStorageFolder(row, api.resetStorageFolder));
+}
 
 function updateSettingsSections() {
   const provider = document.querySelector(
@@ -5425,6 +5480,7 @@ async function openSettingsModal() {
   const autoStopEl = document.getElementById("settings-autostop");
   if (autoStopEl && api.getAutoStop) autoStopEl.checked = await api.getAutoStop();
   settingsGlossary.value = (await api.getGlossary?.()) || "";
+  await loadStorageFolderSettings();
   const versionEl = document.getElementById("settings-version");
   if (versionEl && api.getAppVersion) versionEl.textContent = `Unlimeety ${await api.getAppVersion()}`;
   settingsError.classList.add("hidden");

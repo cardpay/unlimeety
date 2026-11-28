@@ -1,6 +1,6 @@
 const { app, BrowserWindow, Menu, Tray, nativeImage, screen, dialog, ipcMain, shell, systemPreferences, clipboard, safeStorage, nativeTheme, powerMonitor, session } = require('electron');
 const path = require('path');
-const { pathToFileURL } = require('url');
+const { pathToFileURL, fileURLToPath } = require('url');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
@@ -39,8 +39,16 @@ app.on('before-quit', (event) => {
     updateGate?.abort('Quit requested before update readiness completed.');
 });
 
-const TRANSCRIPTS_FOLDER = path.join(os.homedir(), 'Downloads', 'Meet_Transcripts');
-const RECORDINGS_FOLDER = path.join(os.homedir(), 'Downloads', 'Meet_Recordings');
+const DEFAULT_STORAGE_FOLDERS = {
+    transcripts: path.join(os.homedir(), 'Downloads', 'Meet_Transcripts'),
+    recordings: path.join(os.homedir(), 'Downloads', 'Meet_Recordings'),
+};
+const STORAGE_FOLDER_KEYS = {
+    transcripts: 'transcriptsFolder',
+    recordings: 'recordingsFolder',
+};
+let TRANSCRIPTS_FOLDER = DEFAULT_STORAGE_FOLDERS.transcripts;
+let RECORDINGS_FOLDER = DEFAULT_STORAGE_FOLDERS.recordings;
 
 // ─── Job queue ─────────────────────────────────────────────────────────────
 // Single queue for every transcribe/enhance/summarize run. Lanes are
@@ -154,6 +162,60 @@ function writeConfig(data) {
     writeFileAtomic(configPath(), JSON.stringify(data, null, 2));
 }
 
+function absoluteStoragePath(value) {
+    if (typeof value !== 'string' || value.includes('\0') || !path.isAbsolute(value)) return null;
+    return path.resolve(value);
+}
+
+function configuredStorageFolder(cfg, kind) {
+    return absoluteStoragePath(cfg?.[STORAGE_FOLDER_KEYS[kind]]) ?? DEFAULT_STORAGE_FOLDERS[kind];
+}
+
+function initializeStorageFolders() {
+    const cfg = readConfig();
+    TRANSCRIPTS_FOLDER = configuredStorageFolder(cfg, 'transcripts');
+    RECORDINGS_FOLDER = configuredStorageFolder(cfg, 'recordings');
+}
+
+function customStorageActive() {
+    return TRANSCRIPTS_FOLDER !== DEFAULT_STORAGE_FOLDERS.transcripts ||
+        RECORDINGS_FOLDER !== DEFAULT_STORAGE_FOLDERS.recordings;
+}
+
+function storagePathOccupied(filePath) {
+    try {
+        fs.lstatSync(filePath);
+        return true;
+    } catch (err) {
+        if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return false;
+        throw err;
+    }
+}
+
+function storageFolderUsable(folder) {
+    try {
+        if (!fs.statSync(folder).isDirectory()) return false;
+        fs.accessSync(folder, fs.constants.R_OK | fs.constants.W_OK | fs.constants.X_OK);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function createDefaultStorageFolder(kind, folder) {
+    if (folder === DEFAULT_STORAGE_FOLDERS[kind] && !fs.existsSync(folder)) {
+        fs.mkdirSync(folder, { recursive: true });
+    }
+}
+
+function requireStorageFolder(kind, folder) {
+    createDefaultStorageFolder(kind, folder);
+    if (!storageFolderUsable(folder)) {
+        const label = kind === 'recordings' ? 'audio' : 'transcript';
+        throw new Error(`The ${label} folder is unavailable or not writable. Check Settings → Storage.`);
+    }
+}
+
 // Node's fs/spawn error messages carry the absolute path verbatim
 // (`ENOENT: no such file or directory, open '/Users/name/Downloads/…'`) —
 // fine in a terminal, not fine surfaced verbatim in a renderer-facing error
@@ -237,7 +299,7 @@ app.on('open-url', (e, url) => {
 
 // Files opened via the custom protocol / argv / second-instance come from an
 // untrusted source: any website can fire `unlimeety://open?file=…`. Confine
-// such opens to the transcripts folder and to text extensions, resolving
+// such opens to the extension's Downloads folder and to text extensions, resolving
 // symlinks first, so a crafted URL can't read arbitrary files (e.g. an SSH key).
 // Note: the Finder "Open With" path (app.on('open-file')) is an explicit user
 // action and is intentionally NOT confined here.
@@ -259,7 +321,7 @@ function confineOpenPath(rawPath) {
     if (!OPEN_ALLOWED_EXT.has(path.extname(resolved).toLowerCase())) return null;
     let base;
     try {
-        base = fs.realpathSync(TRANSCRIPTS_FOLDER);
+        base = fs.realpathSync(DEFAULT_STORAGE_FOLDERS.transcripts);
     } catch {
         return null; // transcripts folder doesn't exist yet — nothing to open
     }
@@ -1111,6 +1173,76 @@ ipcMain.handle('settings:pickFolder', async (e) => {
     });
     if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
     return { ok: true, folder: result.filePaths[0] };
+});
+
+function storageFolderSettings(cfg, kind) {
+    const folder = configuredStorageFolder(cfg, kind);
+    const isDefault = folder === DEFAULT_STORAGE_FOLDERS[kind];
+    const activePath = kind === 'recordings' ? RECORDINGS_FOLDER : TRANSCRIPTS_FOLDER;
+    // A missing default can be created on demand. An existing file, dangling
+    // link or inaccessible directory at that location requires attention.
+    let unavailable = !storageFolderUsable(folder);
+    if (isDefault && unavailable) {
+        try { unavailable = storagePathOccupied(folder); } catch { /* inaccessible */ }
+    }
+    return {
+        path: folder, isDefault, unavailable,
+        ...(folder !== activePath ? { activePath } : {}),
+    };
+}
+
+function saveStorageFolder(kind, folder) {
+    const cfg = { ...readConfig() };
+    const key = STORAGE_FOLDER_KEYS[kind];
+    if (folder === DEFAULT_STORAGE_FOLDERS[kind]) delete cfg[key];
+    else cfg[key] = folder;
+    writeConfig(cfg);
+    return { ok: true, folder: storageFolderSettings(cfg, kind) };
+}
+
+ipcMain.handle('settings:getStorageFolders', (e) => {
+    if (!fromMain(e)) return { ok: false, error: 'Forbidden' };
+    const cfg = readConfig();
+    return {
+        ok: true,
+        recordings: storageFolderSettings(cfg, 'recordings'),
+        transcripts: storageFolderSettings(cfg, 'transcripts'),
+    };
+});
+
+ipcMain.handle('settings:chooseStorageFolder', async (e, kind) => {
+    if (!fromMain(e)) return { ok: false, error: 'Forbidden' };
+    if (typeof kind !== 'string' || !Object.hasOwn(STORAGE_FOLDER_KEYS, kind)) {
+        return { ok: false, error: 'Unknown storage folder.' };
+    }
+    try {
+        const label = kind === 'recordings' ? 'audio recordings' : 'transcripts';
+        const result = await dialog.showOpenDialog(mainWindow, {
+            title: `Choose folder for ${label}`,
+            defaultPath: configuredStorageFolder(readConfig(), kind),
+            properties: ['openDirectory', 'createDirectory'],
+        });
+        if (result.canceled || !result.filePaths.length) return { ok: false, canceled: true };
+        const folder = absoluteStoragePath(result.filePaths[0]);
+        if (!folder || !storageFolderUsable(folder)) {
+            return { ok: false, error: 'Choose an existing folder that the app can read and write.' };
+        }
+        return saveStorageFolder(kind, fs.realpathSync(folder));
+    } catch (err) {
+        return { ok: false, error: `Could not save the folder setting. ${describeFsError(err)}` };
+    }
+});
+
+ipcMain.handle('settings:resetStorageFolder', (e, kind) => {
+    if (!fromMain(e)) return { ok: false, error: 'Forbidden' };
+    if (typeof kind !== 'string' || !Object.hasOwn(STORAGE_FOLDER_KEYS, kind)) {
+        return { ok: false, error: 'Unknown storage folder.' };
+    }
+    try {
+        return saveStorageFolder(kind, DEFAULT_STORAGE_FOLDERS[kind]);
+    } catch (err) {
+        return { ok: false, error: `Could not reset the folder setting. ${describeFsError(err)}` };
+    }
 });
 
 ipcMain.handle('prompts:list', () => {
@@ -2892,8 +3024,8 @@ ipcMain.handle('transcripts:search', (_e, query) => {
     return results;
 });
 
-let libraryWatcher = null;
-let libraryChangeTimer = null;
+let stopLibraryWatch = null;
+let stopRecordingsWatch = null;
 // The file the app itself last wrote, and when. Autosave writes the open
 // transcript on every typing pause; without this the watcher would answer each
 // one with a transcripts:changed, and the renderer would re-read every
@@ -2912,28 +3044,89 @@ function stampSelfWrite(filePath) {
     spokenTurnsIndex.delete(filePath);
 }
 
-ipcMain.handle('transcripts:watch', () => {
-    if (libraryWatcher) return;
-    try {
-        if (!fs.existsSync(TRANSCRIPTS_FOLDER)) {
-            fs.mkdirSync(TRANSCRIPTS_FOLDER, { recursive: true });
+function watchStorageFolder(kind, folder, changed, ignoreEvent) {
+    const custom = folder !== DEFAULT_STORAGE_FOLDERS[kind];
+    let watcher;
+    let changeTimer;
+    let identity;
+    let bindingChanged = false;
+    const notify = (rebound = false) => {
+        bindingChanged ||= rebound;
+        clearTimeout(changeTimer);
+        changeTimer = setTimeout(() => {
+            const rebound = bindingChanged;
+            bindingChanged = false;
+            changed(rebound);
+        }, 200);
+        changeTimer.unref();
+    };
+    const detach = () => {
+        watcher?.close();
+        watcher = null;
+        identity = null;
+    };
+
+    // fs.watch follows the original inode. Poll the configured directory so
+    // that a volume which is absent, remounted or replaced gets a new watch.
+    const rebind = () => {
+        let next;
+        try {
+            const stat = fs.statSync(folder, { bigint: true });
+            if (stat.isDirectory()) next = `${stat.dev}:${stat.ino}`;
+        } catch { /* folder unavailable */ }
+        if (watcher && next === identity) return;
+        const wasBound = Boolean(watcher);
+        detach();
+        if (!next) {
+            if (wasBound) notify(true);
+            return;
         }
-        // fs.watch on macOS fires multiple events per single write —
-        // coalesce them so the renderer only reloads the library once.
-        libraryWatcher = fs.watch(TRANSCRIPTS_FOLDER, (_event, filename) => {
-            // Our own autosave: the renderer already knows, and refreshes the
-            // library itself when the user leaves the editor.
-            const mine = Date.now() - lastSelfWrite.at < SELF_WRITE_WINDOW_MS
-                && (!filename || filename === lastSelfWrite.name);
-            if (mine) return;
-            clearTimeout(libraryChangeTimer);
-            libraryChangeTimer = setTimeout(() => {
-                mainWindow?.webContents.send('transcripts:changed');
-            }, 200);
-        });
-    } catch (err) {
-        console.error('Library watch error:', err);
-    }
+        try {
+            const current = fs.watch(folder, { persistent: false }, (_event, filename) => {
+                if (!ignoreEvent?.(filename)) notify();
+            });
+            watcher = current;
+            identity = next;
+            current.on('error', () => {
+                if (watcher !== current) return;
+                detach();
+                notify(true);
+            });
+            // Refresh on binding even if the directory does not subsequently
+            // emit an event (for example, when mounting a populated volume).
+            notify(true);
+        } catch (err) {
+            if (!custom) console.error('Storage watch error:', err);
+            if (wasBound) notify(true);
+        }
+    };
+    try { createDefaultStorageFolder(kind, folder); }
+    catch (err) { console.error('Storage watch error:', err); }
+    rebind();
+    const retry = custom ? setInterval(rebind, 1000) : null;
+    retry?.unref();
+    return () => {
+        clearInterval(retry);
+        clearTimeout(changeTimer);
+        detach();
+    };
+}
+
+ipcMain.handle('transcripts:watch', () => {
+    stopLibraryWatch ??= watchStorageFolder('transcripts', TRANSCRIPTS_FOLDER, rebound => {
+        // A replacement volume can reuse both a path and a modification time.
+        if (rebound) {
+            contentIndex.clear();
+            spokenTurnsIndex.clear();
+        }
+        mainWindow?.webContents.send('transcripts:changed');
+    }, filename => Date.now() - lastSelfWrite.at < SELF_WRITE_WINDOW_MS &&
+        (!filename || filename === lastSelfWrite.name));
+});
+
+app.on('will-quit', () => {
+    stopLibraryWatch?.();
+    stopRecordingsWatch?.();
 });
 
 // Find recordings whose filename stem matches a transcript file. Recordings
@@ -2946,8 +3139,89 @@ ipcMain.handle('transcripts:watch', () => {
 // (transcripts:list, once per call) skip a second read of either — every
 // other call site passes only `transcriptPath` and reads both from disk
 // exactly as before.
+function readAssociationHeader(filePath) {
+    if (!fs.lstatSync(filePath).isFile()) return null;
+    const fd = fs.openSync(filePath, 'r');
+    try {
+        const buffer = Buffer.alloc(64 * 1024);
+        const size = fs.readSync(fd, buffer, 0, buffer.length, 0);
+        const text = buffer.toString('utf8', 0, size);
+        const separator = text.search(/\r?\n\r?\n/);
+        if (separator === -1 && size === buffer.length) return null;
+        return text.slice(0, separator === -1 ? undefined : separator).replace(/\r\n/g, '\n');
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+function trustedAudioPath(filePath) {
+    if (!path.isAbsolute(filePath) || !AUDIO_EXTS.has(path.extname(filePath).toLowerCase()) ||
+        !canReadPath(filePath)) return null;
+    return fs.statSync(filePath).isFile() ? fs.realpathSync(filePath) : null;
+}
+
+function confirmedRelatedAudioPath(transcriptPath, info) {
+    try {
+        if (info.source) {
+            const source = info.source.startsWith('file:') ? fileURLToPath(info.source) : info.source;
+            if (!trustedAudioPath(source)) return null;
+            if (info.recordedAt && !matchesRecordingDate(source, info.recordedAt)) return null;
+            return source;
+        }
+
+        // Old Live transcripts have no Source line. Require the exact audio
+        // stem and the timestamp written from the WAV's stat when Live saved.
+        if (!info.recordedAt) return null;
+        const stem = path.basename(transcriptPath, '.txt');
+        const wav = path.join(RECORDINGS_FOLDER, `${stem}.wav`);
+        if (!fs.lstatSync(wav).isFile() || !canReadPath(wav)) return null;
+        return matchesRecordingDate(wav, info.recordedAt) ? wav : null;
+    } catch {
+        return null;
+    }
+}
+
+function matchesRecordingDate(wavPath, recordedAt) {
+    const stat = fs.statSync(wavPath);
+    return new Date(stat.birthtimeMs || stat.mtimeMs).toISOString() === recordedAt;
+}
+
+function recordingSourceValue(filePath) {
+    // Keep ordinary paths readable and encode paths containing a line break so
+    // the header remains a single line.
+    return /[\r\n]/.test(filePath) ? pathToFileURL(filePath).href : filePath;
+}
+
+function withRecordingSource(content, filePath) {
+    const separator = content.search(/\r?\n\r?\n/);
+    if (separator === -1) return content;
+    const header = content.slice(0, separator);
+    const lineEnding = content.slice(separator, separator + 1) === '\r' ? '\r\n' : '\n';
+    const source = recordingSourceValue(filePath);
+    const updated = /^Source: /m.test(header)
+        ? setHeaderLine(header, 'Source', source)
+        : `${header}${lineEnding}Source: ${source}`;
+    return updated + content.slice(separator);
+}
+
+function transcriptMatchesRecording(transcriptPath, wavPath, partial = false) {
+    try {
+        const info = parseTranscriptHeaderMain(readAssociationHeader(transcriptPath) || '');
+        if (info.interrupted !== partial) return false;
+        const audio = confirmedRelatedAudioPath(transcriptPath, info);
+        return audio != null && fs.realpathSync(audio) === fs.realpathSync(wavPath);
+    } catch {
+        return false;
+    }
+}
+
 function findRelatedAudioPaths(transcriptPath, preReadHead, preReadRecordingFiles) {
     try {
+        if (customStorageActive()) {
+            const head = preReadHead ? preReadHead.replace(/\r\n/g, '\n') : readAssociationHeader(transcriptPath);
+            const audio = confirmedRelatedAudioPath(transcriptPath, parseTranscriptHeaderMain(head || ''));
+            return audio ? [audio] : [];
+        }
         const paths = [];
         // Source: field in transcript header — most reliable, use first
         try {
@@ -3174,10 +3448,10 @@ function sanitizeFilenameBase(name) {
         .slice(0, 120) || 'Transcript';
 }
 
-function uniqueFilePath(dir, base, ext) {
+function uniqueFilePath(dir, base, ext, occupied = fs.existsSync) {
     let candidate = path.join(dir, `${base}${ext}`);
     let n = 2;
-    while (fs.existsSync(candidate)) {
+    while (occupied(candidate)) {
         candidate = path.join(dir, `${base} (${n})${ext}`);
         n++;
     }
@@ -3203,9 +3477,7 @@ ipcMain.handle('transcripts:create', async (e, payload) => {
         if (language) headerLines.push(`Language: ${headerValue(language)}`);
         const content = headerLines.join('\n') + '\n\n' + body.replace(/\s+$/, '') + '\n';
 
-        if (!fs.existsSync(TRANSCRIPTS_FOLDER)) {
-            fs.mkdirSync(TRANSCRIPTS_FOLDER, { recursive: true });
-        }
+        requireStorageFolder('transcripts', TRANSCRIPTS_FOLDER);
         const filePath = uniqueFilePath(TRANSCRIPTS_FOLDER, sanitizeFilenameBase(title), '.txt');
         if (!canWritePath(filePath)) {
             return { ok: false, error: 'Refusing to write to a path outside the managed folders.' };
@@ -3597,13 +3869,27 @@ ipcMain.handle('transcripts:rename', async (e, filePath, newTitle) => {
 
     try {
         const oldSummaryPath = findExistingSummaryPath(filePath);
-
+        const customized = customStorageActive();
+        const linkedAudio = customized ? findRelatedAudioPaths(filePath)[0] : null;
         const content = fs.readFileSync(filePath, 'utf-8');
-        const updated = setHeaderLine(content, 'Meeting', trimmed);
+        let updated = setHeaderLine(content, 'Meeting', trimmed);
+        if (linkedAudio) updated = withRecordingSource(updated, linkedAudio);
         fs.writeFileSync(filePath, updated, 'utf-8');
 
         const newBase = sanitizeFilenameBase(trimmed);
-        const newPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newBase, '.txt');
+        const newPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newBase, '.txt',
+            customized ? storagePathOccupied : fs.existsSync);
+        const oldStem = path.basename(filePath, '.txt');
+        const newStem = path.basename(newPath, '.txt');
+        const directAudio = path.join(RECORDINGS_FOLDER, `${oldStem}.wav`);
+        // When multiple transcripts share a recording, keep the audio name
+        // and let all of them continue to point to it. Otherwise a verified
+        // direct match can follow the transcript's new name.
+        let customAudioDestination = null;
+        if (linkedAudio === directAudio && fs.lstatSync(directAudio).isFile()) {
+            const { transcripts, partials } = recordingTranscriptFiles(directAudio, recordingTranscriptIndex());
+            if (transcripts.length + partials.length === 1) customAudioDestination = newRecordingPath(newStem);
+        }
         fs.renameSync(filePath, newPath);
 
         const cfg = readConfig();
@@ -3614,10 +3900,16 @@ ipcMain.handle('transcripts:rename', async (e, filePath, newTitle) => {
             writeConfig(cfg);
         }
 
-        const oldStem = path.basename(filePath, '.txt');
-        const newStem = path.basename(newPath, '.txt');
-        const directAudio = path.join(RECORDINGS_FOLDER, `${oldStem}.wav`);
-        if (fs.existsSync(directAudio)) {
+        if (customAudioDestination) {
+            fs.renameSync(directAudio, customAudioDestination);
+            try {
+                writeFileAtomic(newPath, withRecordingSource(updated, customAudioDestination));
+            } catch (err) {
+                fs.renameSync(customAudioDestination, directAudio);
+                throw err;
+            }
+            moveNotesSidecar(directAudio, customAudioDestination);
+        } else if (!customized && fs.existsSync(directAudio)) {
             // A plain "already taken → skip" left the wav under its old name,
             // silently desyncing it from the transcript it belongs to — bump to
             // a unique name instead, so the rename always actually happens.
@@ -3925,26 +4217,17 @@ ipcMain.handle('live:start', async (_e, opts) => {
         return { ok: false, error: `Live helper binary not found. Run 'npm run build:helper' first.` };
     }
 
+    try { requireStorageFolder('transcripts', TRANSCRIPTS_FOLDER); }
+    catch (err) { return { ok: false, error: describeFsError(err) }; }
+
     const perm = await ensureMacPermissions();
     if (!perm.ok) return { ok: false, error: perm.error };
 
-    // Tee audio to a WAV under RECORDINGS_FOLDER using the Record tab's
-    // naming convention. The stem becomes "HH-mm DD-MM-YY" (no user title)
-    // or "<title> HH-mm DD-MM-YY" when the user typed one. Collision suffix
-    // " (N)" mirrors record:start so concurrent or rapid sessions don't
-    // clobber each other — isRecordingPathTaken also catches the OTHER tab's
-    // in-flight session, which fs.existsSync alone cannot see yet.
-    if (!fs.existsSync(RECORDINGS_FOLDER)) {
-        fs.mkdirSync(RECORDINGS_FOLDER, { recursive: true });
-    }
-    const rawTitle = String(opts?.title || '').trim();
-    const stem = defaultRecordingStem(rawTitle);
-    let outputPath = path.join(RECORDINGS_FOLDER, `${stem}.wav`);
-    let n = 2;
-    while (isRecordingPathTaken(outputPath)) {
-        outputPath = path.join(RECORDINGS_FOLDER, `${stem} (${n}).wav`);
-        n++;
-    }
+    let outputPath;
+    try {
+        requireStorageFolder('recordings', RECORDINGS_FOLDER);
+        outputPath = newRecordingPath(defaultRecordingStem(String(opts?.title || '').trim()));
+    } catch (err) { return { ok: false, error: describeFsError(err) }; }
 
     const sources = Array.isArray(opts?.sources) && opts.sources.length
         ? opts.sources.filter(s => s === 'mic' || s === 'system')
@@ -4193,6 +4476,7 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         if (live.model) headerLines.push(`Model: ${live.model}`);
         if (participants.length) headerLines.push(`Participants: ${participants.join(', ')}`);
         if (language) headerLines.push(`Language: ${headerValue(language)}`);
+        if (customStorageActive() && recordedAtIso) headerLines.push(`Source: ${recordingSourceValue(wavPath)}`);
 
         const segBlocks = segments.map(seg => {
             const t = formatHms(seg.start);
@@ -4206,14 +4490,17 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         const body = interleaveNotes(
             segBlocks, buildNoteBlocks(resolveNotes(live.notes, live.notesStartedAt)));
 
-        const content = headerLines.join('\n') + '\n\n' + body + (body ? '\n' : '');
-
-        if (!fs.existsSync(TRANSCRIPTS_FOLDER)) {
-            fs.mkdirSync(TRANSCRIPTS_FOLDER, { recursive: true });
-        }
-        const filePath = wavPath
-            ? path.join(TRANSCRIPTS_FOLDER, `${path.basename(wavPath, '.wav')}.txt`)
+        requireStorageFolder('transcripts', TRANSCRIPTS_FOLDER);
+        let filePath = wavPath
+            ? recordingTranscriptPath(wavPath)
             : uniqueFilePath(TRANSCRIPTS_FOLDER, sanitizeFilenameBase(title), '.txt');
+        if (wavPath && storagePathOccupied(filePath) && !transcriptMatchesRecording(filePath, wavPath)) {
+            // The target could have appeared while Live was running. Keep the
+            // transcript and the existing file by assigning the new text its
+            // own path, linked to its WAV through Source.
+            if (!customStorageActive()) throw new Error('Transcript filename is in use. Rename the existing file and try again.');
+            filePath = uniqueFilePath(TRANSCRIPTS_FOLDER, sanitizeFilenameBase(title), '.txt', storagePathOccupied);
+        }
         if (!canWritePath(filePath)) {
             // Mirrors the catch block below: a save that never happens is still
             // the end of the session for quit-flush/record:list purposes.
@@ -4222,7 +4509,7 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
             mainWindow?.webContents.send('record:listChanged');
             return { ok: false, error: 'Refusing to write to a path outside the managed folders.' };
         }
-        writeFileAtomic(filePath, content);
+        writeFileAtomic(filePath, headerLines.join('\n') + '\n\n' + body + (body ? '\n' : ''));
         app.addRecentDocument(filePath);
         // Kept (not deleted) after a successful save: re-transcribing this same
         // wav from the Record tab rewrites the .txt from scratch, and the notes
@@ -4447,6 +4734,15 @@ function isRecordingPathTaken(p) {
     return p === live.outputPath || p === recorder.outputPath || fs.existsSync(p);
 }
 
+function newRecordingPath(stem) {
+    let candidate = path.join(RECORDINGS_FOLDER, `${stem}.wav`);
+    let suffix = 2;
+    while (isRecordingPathTaken(candidate) || recordingArtifactsOccupied(candidate)) {
+        candidate = path.join(RECORDINGS_FOLDER, `${stem} (${suffix++}).wav`);
+    }
+    return candidate;
+}
+
 function spawnHelperWithJsonStdout(onEvent) {
     const helper = liveHelperPath();
     if (!fs.existsSync(helper)) {
@@ -4489,22 +4785,16 @@ ipcMain.handle('record:start', async (_e, opts) => {
     const perm = await ensureMacPermissions();
     if (!perm.ok) return { ok: false, error: perm.error };
 
-    if (!fs.existsSync(RECORDINGS_FOLDER)) {
-        fs.mkdirSync(RECORDINGS_FOLDER, { recursive: true });
-    }
-
     const sources = Array.isArray(opts?.sources) && opts.sources.length
         ? opts.sources.filter(s => s === 'mic' || s === 'system')
         : ['mic', 'system'];
 
     const title = String(opts?.title || '').trim() || 'Recording';
-    const stem = defaultRecordingStem(title);
-    let outputPath = path.join(RECORDINGS_FOLDER, `${stem}.wav`);
-    let n = 2;
-    while (isRecordingPathTaken(outputPath)) {
-        outputPath = path.join(RECORDINGS_FOLDER, `${stem} (${n}).wav`);
-        n++;
-    }
+    let outputPath;
+    try {
+        requireStorageFolder('recordings', RECORDINGS_FOLDER);
+        outputPath = newRecordingPath(defaultRecordingStem(title));
+    } catch (err) { return { ok: false, error: describeFsError(err) }; }
 
     const spawnRes = spawnHelperWithJsonStdout((evt) => recordHandleEvent(evt));
     if (!spawnRes.ok) return { ok: false, error: spawnRes.error };
@@ -4610,6 +4900,7 @@ ipcMain.handle('record:micStatus', () => micPermissionStatus());
 ipcMain.handle('record:list', () => {
     try {
         if (!fs.existsSync(RECORDINGS_FOLDER)) return [];
+        const associations = customStorageActive() ? recordingTranscriptIndex() : null;
         return fs.readdirSync(RECORDINGS_FOLDER)
             .filter(f => f.toLowerCase().endsWith('.wav'))
             .map(f => {
@@ -4621,8 +4912,10 @@ ipcMain.handle('record:list', () => {
                 try {
                     const stat = fs.statSync(filePath);
                     if (!stat.isFile()) return null;
-                    const transcriptPath = recordingTranscriptPath(filePath);
-                    const hasTranscript = fs.existsSync(transcriptPath);
+                    const paired = associations &&
+                        matchedRecordingTranscript(filePath, recordingTranscriptFiles(filePath, associations).transcripts);
+                    const transcriptPath = paired || recordingTranscriptPath(filePath);
+                    const hasTranscript = associations ? Boolean(paired) : fs.existsSync(transcriptPath);
                     const summaryPath = hasTranscript ? findExistingSummaryPath(transcriptPath) : null;
                     return {
                         filename: f,
@@ -4649,9 +4942,57 @@ function recordingTranscriptPath(wavPath) {
     return path.join(TRANSCRIPTS_FOLDER, `${base}.txt`);
 }
 
+function recordingTranscriptIndex() {
+    const index = new Map();
+    let files;
+    try { files = fs.readdirSync(TRANSCRIPTS_FOLDER); } catch { return index; }
+    for (const name of files) {
+        if (!name.endsWith('.txt')) continue;
+        const transcriptPath = path.join(TRANSCRIPTS_FOLDER, name);
+        try {
+            const info = parseTranscriptHeaderMain(readAssociationHeader(transcriptPath) || '');
+            const audio = confirmedRelatedAudioPath(transcriptPath, info);
+            if (!audio) continue;
+            const key = fs.realpathSync(audio);
+            if (!index.has(key)) index.set(key, { transcripts: [], partials: [] });
+            const files = index.get(key);
+            (info.interrupted ? files.partials : files.transcripts).push(transcriptPath);
+        } catch { /* file disappeared mid-scan */ }
+    }
+    return index;
+}
+
+function recordingTranscriptFiles(wavPath, index) {
+    try {
+        const files = index.get(fs.realpathSync(wavPath));
+        if (files) return files;
+    } catch { /* recording unavailable */ }
+    return { transcripts: [], partials: [] };
+}
+
+function matchedRecordingTranscript(wavPath, files) {
+    const expected = recordingTranscriptPath(wavPath);
+    return files.includes(expected) ? expected : files[0];
+}
+
 function notesSidecarPath(wavPath) {
     const base = path.basename(wavPath, path.extname(wavPath));
     return path.join(RECORDINGS_FOLDER, `${base}.notes.json`);
+}
+
+function usesManagedRecordingSidecar(wavPath) {
+    if (!customStorageActive()) return true;
+    try {
+        return fs.realpathSync(path.dirname(wavPath)) === fs.realpathSync(RECORDINGS_FOLDER);
+    } catch {
+        return false;
+    }
+}
+
+function recordingArtifactsOccupied(wavPath) {
+    const transcriptPath = recordingTranscriptPath(wavPath);
+    return [wavPath, transcriptPath, transcriptPath.replace(/\.txt$/, '.partial.txt'), notesSidecarPath(wavPath)]
+        .some(storagePathOccupied);
 }
 
 // The sidecar is keyed purely on the wav stem, so it has to follow the wav
@@ -4668,6 +5009,7 @@ function moveNotesSidecar(oldWavPath, newWavPath) {
 }
 
 function removeNotesSidecar(wavPath) {
+    if (!usesManagedRecordingSidecar(wavPath)) return;
     try { fs.unlinkSync(notesSidecarPath(wavPath)); } catch { /* nothing to remove */ }
 }
 
@@ -4690,6 +5032,7 @@ function flushNotesSidecar(slot) {
 }
 
 function readNotesSidecar(wavPath) {
+    if (!usesManagedRecordingSidecar(wavPath)) return [];
     try {
         const notes = JSON.parse(fs.readFileSync(notesSidecarPath(wavPath), 'utf-8'));
         if (!Array.isArray(notes)) return [];
@@ -4779,6 +5122,11 @@ ipcMain.handle('record:rename', async (e, wavPath, newTitle) => {
     const trimmed = headerValue(newTitle || '');
 
     try {
+        const customized = customStorageActive();
+        if (customized && (!fs.lstatSync(wavPath).isFile() || !canWritePath(wavPath))) {
+            return { ok: false, error: 'Recording is not a writable audio file.' };
+        }
+        const linkedFiles = customized ? recordingTranscriptFiles(wavPath, recordingTranscriptIndex()) : null;
         const oldStem = path.basename(wavPath, '.wav');
 
         // The popup pre-fills the field with the recording's current full name,
@@ -4788,12 +5136,15 @@ ipcMain.handle('record:rename', async (e, wavPath, newTitle) => {
         const newStem = cleaned || oldStem;
 
         let newWavPath = path.join(RECORDINGS_FOLDER, `${newStem}.wav`);
-        if (newWavPath !== wavPath && fs.existsSync(newWavPath)) {
-            newWavPath = uniqueFilePath(RECORDINGS_FOLDER, newStem, '.wav');
+        if (newWavPath !== wavPath) {
+            if (customized) newWavPath = newRecordingPath(newStem);
+            else if (fs.existsSync(newWavPath)) newWavPath = uniqueFilePath(RECORDINGS_FOLDER, newStem, '.wav');
         }
 
-        const oldTranscriptPath = recordingTranscriptPath(wavPath);
-        const hasTranscript = fs.existsSync(oldTranscriptPath);
+        const canonical = recordingTranscriptPath(wavPath);
+        const paired = linkedFiles ? matchedRecordingTranscript(wavPath, linkedFiles.transcripts) : null;
+        const oldTranscriptPath = paired || canonical;
+        const hasTranscript = customized ? Boolean(paired) : fs.existsSync(oldTranscriptPath);
         const oldSummaryPath = hasTranscript ? findExistingSummaryPath(oldTranscriptPath) : null;
 
         if (newWavPath !== wavPath) {
@@ -4806,21 +5157,23 @@ ipcMain.handle('record:rename', async (e, wavPath, newTitle) => {
         // matches a WAV's own (the whole point of `.partial`), `Source:` in its
         // header is its *only* link back to the audio. Independent of
         // `hasTranscript`: a partial doesn't count as one.
-        const oldPartialPath = oldTranscriptPath.replace(/\.txt$/, '.partial.txt');
-        if (fs.existsSync(oldPartialPath)) {
+        const partialPaths = customized
+            ? linkedFiles.partials
+            : [canonical.replace(/\.txt$/, '.partial.txt')].filter(file => fs.existsSync(file));
+        for (const oldPartialPath of partialPaths) {
             const titleLine = trimmed || oldStem;
             const partialContent = fs.readFileSync(oldPartialPath, 'utf-8');
-            const updatedPartial = setHeaderLine(
-                setHeaderLine(partialContent, 'Meeting', titleLine),
-                'Source', newWavPath,
-            );
+            const titled = setHeaderLine(partialContent, 'Meeting', titleLine);
+            const updatedPartial = customized ? withRecordingSource(titled, newWavPath)
+                : setHeaderLine(titled, 'Source', newWavPath);
             writeFileAtomic(oldPartialPath, updatedPartial);
 
             if (newWavPath !== wavPath) {
                 const newPartialStem = path.basename(newWavPath, '.wav');
                 let newPartialPath = path.join(TRANSCRIPTS_FOLDER, `${newPartialStem}.partial.txt`);
-                if (fs.existsSync(newPartialPath)) {
-                    newPartialPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newPartialStem, '.partial.txt');
+                const occupied = customized ? storagePathOccupied : fs.existsSync;
+                if (occupied(newPartialPath)) {
+                    newPartialPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newPartialStem, '.partial.txt', occupied);
                 }
                 fs.renameSync(oldPartialPath, newPartialPath);
             }
@@ -4828,19 +5181,22 @@ ipcMain.handle('record:rename', async (e, wavPath, newTitle) => {
 
         if (hasTranscript) {
             const newTranscriptStem = path.basename(newWavPath, '.wav');
-            let newTranscriptPath = path.join(TRANSCRIPTS_FOLDER, `${newTranscriptStem}.txt`);
+            let newTranscriptPath = newWavPath === wavPath && customized
+                ? oldTranscriptPath : path.join(TRANSCRIPTS_FOLDER, `${newTranscriptStem}.txt`);
 
             const content = fs.readFileSync(oldTranscriptPath, 'utf-8');
             const titleLine = trimmed || oldStem;
-            const updated = setHeaderLine(content, 'Meeting', titleLine);
+            const titled = setHeaderLine(content, 'Meeting', titleLine);
+            const updated = customized ? withRecordingSource(titled, newWavPath) : titled;
             writeFileAtomic(oldTranscriptPath, updated);
 
             // Bump to a unique name rather than silently leaving the transcript
             // under its old name when the plain destination is already taken —
             // a skipped rename here desyncs the transcript from the wav it was
             // just renamed to follow.
-            if (newTranscriptPath !== oldTranscriptPath && fs.existsSync(newTranscriptPath)) {
-                newTranscriptPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newTranscriptStem, '.txt');
+            const occupied = customized ? storagePathOccupied : fs.existsSync;
+            if (newTranscriptPath !== oldTranscriptPath && occupied(newTranscriptPath)) {
+                newTranscriptPath = uniqueFilePath(TRANSCRIPTS_FOLDER, newTranscriptStem, '.txt', occupied);
             }
             if (newTranscriptPath !== oldTranscriptPath) {
                 fs.renameSync(oldTranscriptPath, newTranscriptPath);
@@ -4868,6 +5224,13 @@ ipcMain.handle('record:rename', async (e, wavPath, newTitle) => {
             }
         }
 
+        if (linkedFiles && newWavPath !== wavPath) {
+            for (const file of linkedFiles.transcripts) {
+                if (file === paired) continue;
+                writeFileAtomic(file, withRecordingSource(fs.readFileSync(file, 'utf8'), newWavPath));
+            }
+        }
+
         return { ok: true, newFilePath: newWavPath };
     } catch (err) {
         return { ok: false, error: describeFsError(err) };
@@ -4880,23 +5243,10 @@ ipcMain.handle('record:showInFinder', (_e, filePath) => {
     return true;
 });
 
-let recordingsWatcher = null;
-let recordingsChangeTimer = null;
 ipcMain.handle('record:watch', () => {
-    if (recordingsWatcher) return;
-    try {
-        if (!fs.existsSync(RECORDINGS_FOLDER)) {
-            fs.mkdirSync(RECORDINGS_FOLDER, { recursive: true });
-        }
-        recordingsWatcher = fs.watch(RECORDINGS_FOLDER, () => {
-            clearTimeout(recordingsChangeTimer);
-            recordingsChangeTimer = setTimeout(() => {
-                mainWindow?.webContents.send('record:listChanged');
-            }, 200);
-        });
-    } catch (err) {
-        console.error('Recordings watch error:', err);
-    }
+    stopRecordingsWatch ??= watchStorageFolder('recordings', RECORDINGS_FOLDER, () => {
+        mainWindow?.webContents.send('record:listChanged');
+    });
 });
 
 // ─── Pick an external audio file to transcribe ───────────────────────────────
@@ -4980,12 +5330,27 @@ async function runRecordTranscribeJob(opts, sendEvent) {
     // landed on it while this (possibly minutes-long) transcription ran. Only
     // the non-partial path is snapshotted: an interrupted run writes to a
     // distinct `.partial.txt` name that nothing else is racing to touch.
-    const targetTranscriptPath = recordingTranscriptPath(filePath);
-    let transcriptSnapshot;
+    const customized = customStorageActive();
+    let targetTranscriptPath = recordingTranscriptPath(filePath);
+    let transcriptSnapshot = null;
     try {
-        transcriptSnapshot = fs.readFileSync(targetTranscriptPath, 'utf-8');
-    } catch {
-        transcriptSnapshot = null; // no transcript there yet
+        requireStorageFolder('transcripts', TRANSCRIPTS_FOLDER);
+        if (customized && !transcriptMatchesRecording(targetTranscriptPath, filePath)) {
+            const files = recordingTranscriptFiles(filePath, recordingTranscriptIndex());
+            const paired = matchedRecordingTranscript(filePath, files.transcripts);
+            if (paired) targetTranscriptPath = paired;
+            else if (storagePathOccupied(targetTranscriptPath)) {
+                return { ok: false, error: `A different transcript uses “${path.basename(targetTranscriptPath)}”. Rename that transcript or this recording, then retry.` };
+            }
+        }
+        if (customized && !canWritePath(targetTranscriptPath)) {
+            return { ok: false, error: 'Transcript path is unavailable or outside the managed folders.' };
+        }
+        if (customized ? storagePathOccupied(targetTranscriptPath) : fs.existsSync(targetTranscriptPath)) {
+            transcriptSnapshot = fs.readFileSync(targetTranscriptPath, 'utf-8');
+        }
+    } catch (err) {
+        return { ok: false, error: describeFsError(err) };
     }
 
     const segments = [];
@@ -5123,11 +5488,20 @@ async function runRecordTranscribeJob(opts, sendEvent) {
     // Read-only here — the flag is cleared when a run starts, so the early
     // `no segments` return can't strand it set for the next one.
     const interrupted = transcriber.interrupted;
-    const transcriptPath = interrupted
+    let transcriptPath = interrupted
         ? recordingTranscriptPath(filePath).replace(/\.txt$/, '.partial.txt')
-        : recordingTranscriptPath(filePath);
+        : targetTranscriptPath;
     try {
-        if (!fs.existsSync(TRANSCRIPTS_FOLDER)) fs.mkdirSync(TRANSCRIPTS_FOLDER, { recursive: true });
+        requireStorageFolder('transcripts', TRANSCRIPTS_FOLDER);
+        if (customized && interrupted && storagePathOccupied(transcriptPath) &&
+            !transcriptMatchesRecording(transcriptPath, filePath, true)) {
+            const stem = path.basename(filePath, path.extname(filePath));
+            transcriptPath = uniqueFilePath(TRANSCRIPTS_FOLDER, stem, '.partial.txt', storagePathOccupied);
+        }
+        if (customized && !canWritePath(transcriptPath)) {
+            noteSessionFlushed('transcriber');
+            return { ok: false, error: 'Transcript path is unavailable or outside the managed folders.' };
+        }
         // A prior transcript for this same recording may already carry a real
         // title — typed at Live save time, or set later via "Rename…" — while
         // the wav itself keeps its timestamp-derived filename forever. Falling
@@ -5167,7 +5541,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
         // WhisperKit's own reported language ever disagreed with it.
         const writtenLanguage = (language === 'auto' && detectedLanguage) || language;
         if (writtenLanguage) headerLines.push(`Language: ${headerValue(writtenLanguage)}`);
-        headerLines.push(`Source: ${filePath}`);
+        headerLines.push(`Source: ${recordingSourceValue(filePath)}`);
         const segBlocks = finalSegments.map(seg => {
             const t = formatHms(seg.start);
             const rawWho = seg.speaker && seg.speaker !== '?' && seg.speaker !== '…' ? seg.speaker : 'Speaker';
@@ -5211,7 +5585,12 @@ async function runRecordTranscribeJob(opts, sendEvent) {
             // same-named partial already at the plain name blocked it. Glob
             // rather than unlink the exact name, or a bumped one survives
             // and doubles up in the Transcripts list beside its own replacement.
-            try {
+            if (customized) {
+                const files = recordingTranscriptFiles(filePath, recordingTranscriptIndex());
+                for (const file of files.partials) {
+                    try { fs.unlinkSync(file); } catch { /* leave salvage if removal fails */ }
+                }
+            } else try {
                 const stem = path.basename(transcriptPath, '.txt');
                 const escapedStem = stem.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 const partialPattern = new RegExp(`^${escapedStem}( \\(\\d+\\))?\\.partial\\.txt$`);
@@ -5965,6 +6344,7 @@ ipcMain.on('updates:ready', (event, value) => {
 // ─── App lifecycle ────────────────────────────────────────────────────────────
 
 app.whenReady().then(() => {
+    initializeStorageFolders();
     // Register unlimeety:// protocol so the Chrome extension can trigger opens
     // In dev (electron .), pass execPath + appPath so the protocol handler
     // launches "electron /path/to/app" rather than the bare Electron binary.

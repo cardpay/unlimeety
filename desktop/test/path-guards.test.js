@@ -90,19 +90,21 @@ function makeSandbox(transcriptsFolder, recordingsFolder) {
         sliceConst('WHISPER_MODEL_RE'),
         sliceFunction('parseTranscriptHeaderMain'),
         sliceFunction('sanitizeRecordingName'),
+        sliceFunction('customStorageActive'),
         sliceFunction('findRelatedAudioPaths'),
         sliceFunction('writeFileAtomic'),
         sliceFunction('uniqueFilePath'),
     ].join('\n');
     const factory = new Function(
         'fs', 'path', 'process', 'console',
-        'TRANSCRIPTS_FOLDER', 'RECORDINGS_FOLDER', 'allowedReadPaths', 'lastSelfWrite', 'spokenTurnsIndex',
+        'TRANSCRIPTS_FOLDER', 'RECORDINGS_FOLDER', 'DEFAULT_STORAGE_FOLDERS', 'allowedReadPaths', 'lastSelfWrite', 'spokenTurnsIndex',
         `${src}\nreturn { isPathInside, canReadPath, canWritePath, findRelatedAudioPaths, writeFileAtomic, uniqueFilePath, WHISPER_MODEL_RE };`,
     );
     const allowedReadPaths = new Set();
     const box = factory(
         fs, path, process, console,
-        transcriptsFolder, recordingsFolder, allowedReadPaths, { name: null, at: 0 }, new Map(),
+        transcriptsFolder, recordingsFolder, { transcripts: transcriptsFolder, recordings: recordingsFolder },
+        allowedReadPaths, { name: null, at: 0 }, new Map(),
     );
     box.allowedReadPaths = allowedReadPaths; // exposed so a test can simulate registerReadablePath
     return box;

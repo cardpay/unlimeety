@@ -17,7 +17,7 @@
 
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -30,7 +30,7 @@ requireNode22('check:layout');
 
 const DESKTOP = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PORT = debugPort();
-const EXPECTED_ROWS = 34;
+const EXPECTED_ROWS = 35;
 const EPS = 1.5; // sub-pixel layout slack
 
 const results = [];
@@ -168,6 +168,44 @@ async function run(evaluate, cdp) {
             { width: w, height: h, deviceScaleFactor: 1, mobile: false });
         await evaluate('await new Promise((r) => requestAnimationFrame(r)); return 1;');
     };
+
+    await size(880, 640);
+    await row('Settings shows both storage paths and controls', async () => {
+        const details = await evaluate(`
+            const modal = document.getElementById('settings-modal');
+            const body = modal.querySelector('.modal-body');
+            const scrollTop = body.scrollTop;
+            document.getElementById('btn-settings').click();
+            for (let frame = 0; modal.classList.contains('hidden') && frame < 120; frame++) {
+                await new Promise(resolve => requestAnimationFrame(resolve));
+            }
+            try {
+                const opened = !modal.classList.contains('hidden');
+                const rows = Array.from(modal.querySelectorAll('[data-storage-folder]'), row => {
+                    row.scrollIntoView({ block: 'center' });
+                    const stored = row.querySelector('[data-storage-path]');
+                    const choose = row.querySelector('[data-storage-choose]');
+                    const reset = row.querySelector('[data-storage-reset]');
+                    const visible = [stored, choose, reset].every(element => {
+                        const rect = element.getBoundingClientRect();
+                        return rect.height > 0 && rect.top >= 0 && rect.bottom <= innerHeight &&
+                            rect.left >= 0 && rect.right <= innerWidth;
+                    });
+                    return { kind: row.dataset.storageFolder, pathShown: Boolean(stored.textContent.trim()),
+                        chooseEnabled: !choose.disabled, resetShown: reset.textContent.trim() === 'Reset', visible };
+                });
+                return { opened, rows };
+            } finally {
+                body.scrollTop = scrollTop;
+                document.getElementById('settings-close').click();
+            }
+        `);
+        return [
+            details.opened && details.rows.map(row => row.kind).join(',') === 'recordings,transcripts' &&
+                details.rows.every(row => row.pathShown && row.chooseEnabled && row.resetShown && row.visible),
+            JSON.stringify(details),
+        ];
+    });
 
     // ── Row: form fits (tall window) ────────────────────────────────────────
     await size(1200, 1600);
@@ -516,6 +554,12 @@ let cdp;
 let child;
 
 try {
+    const recordingsFolder = path.join(userData, 'Audio recordings');
+    const transcriptsFolder = path.join(userData, 'Transcripts');
+    await Promise.all([mkdir(recordingsFolder), mkdir(transcriptsFolder)]);
+    await writeFile(path.join(userData, 'config.json'), JSON.stringify({
+        recordingsFolder, transcriptsFolder, autoDetect: { enabled: false },
+    }));
     child = spawn(electron, [
         DESKTOP,
         // Keep animation-frame geometry checks live when another app gains focus.

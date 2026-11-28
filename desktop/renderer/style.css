@@ -2378,6 +2378,39 @@ body.mode-record #btn-ask-ai {
     margin-top: 4px;
 }
 
+.settings-storage {
+    margin-top: 18px;
+}
+
+.settings-storage .modal-label {
+    margin: 0 0 6px;
+}
+
+.settings-storage-row {
+    display: grid;
+    gap: 6px;
+    margin-top: 10px;
+    padding: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+
+.settings-storage-row code,
+.settings-storage-row [data-storage-active] {
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+
+.settings-storage-row [data-storage-active] {
+    grid-column: 1;
+}
+
+.settings-storage-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
 .provider-badge {
     display: inline-block;
     margin-left: 5px;

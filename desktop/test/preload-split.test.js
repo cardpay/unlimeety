@@ -139,6 +139,7 @@ const GUARDED_CHANNELS = [
     'file:accepted', 'file:open', 'file:save', 'file:saveSync', 'file:saveAs',
     'summary:save', 'summary:overwrite', 'summary:setName', 'summary:load',
     'settings:getSummaryFolder', 'settings:setSummaryFolder', 'settings:pickFolder',
+    'settings:getStorageFolders', 'settings:chooseStorageFolder', 'settings:resetStorageFolder',
     'settings:getGlossary', 'settings:setGlossary',
     'settings:getSummarizer', 'settings:setSummarizer',
     'settings:getAutoStop', 'settings:setAutoStop',
