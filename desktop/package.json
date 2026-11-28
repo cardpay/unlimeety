@@ -28,6 +28,7 @@
         "files": [
             "main.js",
             "audio-waveform.js",
+            "wav-repair.js",
             "preload.js",
             "preload-panel.js",
             "summary-frontmatter.js",

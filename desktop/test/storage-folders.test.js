@@ -7,6 +7,7 @@ const path = require('node:path');
 const { fileURLToPath, pathToFileURL } = require('node:url');
 const { setTimeout: delay } = require('node:timers/promises');
 const { test } = require('node:test');
+const { repairUnfinalizedWav } = require('../wav-repair');
 
 const MAIN = fs.readFileSync(path.join(__dirname, '..', 'main.js'), 'utf8');
 
@@ -25,7 +26,7 @@ function sourceBlock(marker) {
 // profile. Stubs stand in for Electron and the transcription helper.
 const setup = new Function(
     'fs', 'path', 'os', 'app', 'dialog', 'mainWindow', 'ipcMain', 'fileURLToPath', 'pathToFileURL', 'process',
-    'spawnHelperWithJsonStdout',
+    'spawnHelperWithJsonStdout', 'repairUnfinalizedWav',
     `
     ${MAIN.slice(MAIN.indexOf('let updateGate = null;'), MAIN.indexOf("app.on('before-quit', (event)"))}
     ${MAIN.slice(MAIN.indexOf('const DEFAULT_STORAGE_FOLDERS'), MAIN.indexOf('// ─── Job queue'))}
@@ -155,7 +156,7 @@ function fixture(t, config) {
                 },
             };
             return { ok: true, proc };
-        });
+        }, repairUnfinalizedWav);
         t.after(content.stop);
         return { content, call: (channel, event = main, ...args) => handlers.get(channel)(event, ...args) };
     }

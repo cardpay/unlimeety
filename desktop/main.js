@@ -12,6 +12,7 @@ const { createJobQueue } = require('./job-queue');
 const { LOCAL_MODEL_MANIFEST, modelById, displayModel } = require('./local-model-manifest');
 const { downloadVerifiedArtifact } = require('./local-model-download');
 const { readWaveform } = require('./audio-waveform');
+const { repairUnfinalizedWav } = require('./wav-repair');
 
 // Track entire IPC lifetimes, including permission prompts and final writes.
 // Updates reserve before any await and reject new work until readiness ends.
@@ -4934,12 +4935,14 @@ ipcMain.handle('record:stop', async () => {
     flushNotesSidecar(recorder);
     try { recorder.proc.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n'); } catch { /* may already be closed */ }
 
+    const proc = recorder.proc;
     await new Promise((resolve) => {
+        let kill = null;
         const t = setTimeout(() => {
-            try { recorder.proc?.kill('SIGTERM'); } catch {}
-            resolve();
+            try { proc.kill('SIGTERM'); } catch {}
+            kill = setTimeout(() => { try { proc.kill('SIGKILL'); } catch {} }, 3000);
         }, 5000);
-        recorder.proc?.once('exit', () => { clearTimeout(t); resolve(); });
+        proc.once('exit', () => { clearTimeout(t); clearTimeout(kill); resolve(); });
     });
     // Belt-and-braces clear of the proc handle: the on('exit') listener does
     // this too, but it runs asynchronously and a Transcribe click right after
@@ -5388,6 +5391,11 @@ async function runRecordTranscribeJob(opts, sendEvent) {
     if (!canReadPath(filePath)) return { ok: false, error: 'File is not accessible.' };
     if (!filePath || !fs.existsSync(filePath)) {
         return { ok: false, error: 'Recording not found.' };
+    }
+    const beingWritten = (recorder.proc && recorder.outputPath === filePath) || (live.proc && live.outputPath === filePath);
+    if (!beingWritten && !updateGate?.isReserved() && canWritePath(filePath)) {
+        try { repairUnfinalizedWav(filePath, RECORDINGS_FOLDER); }
+        catch (err) { return { ok: false, error: `Could not recover the interrupted recording: ${describeFsError(err)}` }; }
     }
     const model    = String(opts?.model || 'openai_whisper-large-v3_turbo');
     // Same model-cache path.join concern as live:start/live:downloadModel/
