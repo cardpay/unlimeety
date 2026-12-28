@@ -44,3 +44,12 @@
 - Verified single-input dropout on both sides, a 36,800-frame WAV round trip, and the empty recording warning. The save handler skipped the empty WAV and queued valid audio.
 - All 449 desktop tests and 36 layout checks passed. Swift checks used standalone harnesses. No physical capture test.
 - Signed local beta 1.8.2-beta.0.local.2 installed and launched. Signature and synthetic file transcription passed before and after installation.
+
+## Publish 1.8.2-beta.1
+- [x] Refresh dependencies, review audit, run tests and layout checks.
+- [ ] Sign and notarize the app and DMG. Verify the update ZIP and bundled helpers.
+- [ ] Push beta, check draft downloads, publish as prerelease and verify stable is unchanged.
+
+### Release review
+- Production audit clean. All 449 tests and 36 layout checks passed. Verified signed app and helper entitlements, packaged TinyASR and synthetic transcription.
+- Apple submission pending resolution of the missing notarization profile. Keep publication gated on notarization and draft asset validation.
