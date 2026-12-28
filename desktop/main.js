@@ -4093,6 +4093,8 @@ function liveHandleEvent(event) {
         startRecordingReminder('live');
     }
 
+    // The helper waits for another command until stdin closes.
+    if (event.type === 'stopped') live.proc?.stdin.end();
     if (event.type === 'segment' && event.final === true) {
         live.segments.push(event);
     }
@@ -4403,19 +4405,20 @@ ipcMain.handle('live:start', async (_e, opts) => {
 });
 
 ipcMain.handle('live:stop', async () => {
-    if (!live.proc) return { ok: false, error: 'No live session running.' };
+    const proc = live.proc;
+    if (!proc) return { ok: false, error: 'No live session running.' };
     cancelRecordingReminder('live');
     try {
-        live.proc.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n');
+        proc.stdin.write(JSON.stringify({ cmd: 'stop' }) + '\n');
     } catch { /* may already be closed */ }
 
     // Wait up to 5 s for the helper to flush and exit cleanly.
     await new Promise((resolve) => {
         const t = setTimeout(() => {
-            try { live.proc?.kill('SIGTERM'); } catch {}
+            try { proc.kill('SIGTERM'); } catch {}
             resolve();
         }, 5000);
-        live.proc?.once('exit', () => { clearTimeout(t); resolve(); });
+        proc.once('exit', () => { clearTimeout(t); resolve(); });
     });
 
     return { ok: true };
@@ -4551,10 +4554,14 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         // timestamped stem. Inherit the WAV's creation time as Recorded-At
         // so the entry sorts by recording time, not by save time.
         const wavPath = live.outputPath;
+        let hasAudio = false;
         let recordedAtIso = null;
         if (wavPath) {
             try {
                 const wavStat = fs.statSync(wavPath);
+                // AVAudioFile can write a 4 KiB header with zero audio frames.
+                hasAudio = wavStat.isFile() && (wavStat.size > 4096 ||
+                    (canReadPath(wavPath) && !!(await readWaveform(wavPath))));
                 recordedAtIso = new Date(wavStat.birthtimeMs || wavStat.mtimeMs).toISOString();
             } catch { /* WAV vanished — skip Recorded-At, use Generated only */ }
         }
@@ -4617,9 +4624,9 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         // same session, then (on its success) an Enhance pass over the
         // result — no manual action needed. Skipped if the wav never existed
         // or has since vanished; nothing else here depends on it either way.
-        if (wavPath && fs.existsSync(wavPath)) queueAutoTranscribe(wavPath, language, calendarParticipants);
+        if (hasAudio) queueAutoTranscribe(wavPath, language, calendarParticipants);
         noteSessionFlushed('live');
-        return { ok: true, filePath, audioPath: wavPath };
+        return { ok: true, filePath, audioPath: hasAudio ? wavPath : null, audioMissing: !hasAudio };
     } catch (err) {
         // A failed save is still the end of the session — don't make a pending
         // Quit sit out its whole timeout waiting for a save that won't come.

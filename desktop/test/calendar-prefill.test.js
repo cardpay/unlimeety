@@ -929,5 +929,18 @@ async function completedSession(box, route = 'picker', title = 'Previous review'
         }
     }
 
+    // Keep the missing audio warning visible after saving notes.
+    {
+        const box = loadLiveLifecycle([]);
+        let status;
+        box.setStatus = (_, text) => { status = text; };
+        box.document.dispatchEvent = () => assert.fail('must not navigate away');
+        box.saveResult.audioMissing = true;
+        await box.startBtn.click();
+        await box.stopBtn.click();
+        assert.match(status, /No audio was saved/);
+        assert.equal(box.state.finished, true);
+    }
+
     console.log('calendar-prefill: ok');
 })().catch((err) => { console.error(err); process.exit(1); });

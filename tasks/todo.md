@@ -31,3 +31,16 @@
 ### Comparison review
 - Four local runs per engine. Checked a listening reference against both raw outputs. Keep the private audio, report and transcript text outside this repository.
 - Verified single-pack and four-pack behavior. Both model cards now display counts. All 449 tests and 36 layout checks passed.
+
+## Live freeze and empty recording
+- [x] Check the WAV, transcript, alternate files, running helpers and diagnostics.
+- [x] Reproduce the failure and isolate capture, decode and finalization.
+- [x] Fix confirmed causes and test with synthetic audio.
+- [x] Verify and install the signed local beta when idle.
+
+### Live freeze review
+- The original WAV contained only a header. The logs cannot identify which input stalled. Preserve the files.
+- Reproduced a subprocess wait hang on two simultaneous decoders. The same replay now returns all eight final segments.
+- Verified single-input dropout on both sides, a 36,800-frame WAV round trip, and the empty recording warning. The save handler skipped the empty WAV and queued valid audio.
+- All 449 desktop tests and 36 layout checks passed. Swift checks used standalone harnesses. No physical capture test.
+- Signed local beta 1.8.2-beta.0.local.2 installed and launched. Signature and synthetic file transcription passed before and after installation.

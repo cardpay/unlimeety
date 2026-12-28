@@ -20,6 +20,22 @@ final class TinyASRTests: XCTestCase {
         XCTAssertEqual(finals.first?.end, 1)
     }
 
+    func testConcurrentMicAndSystemDecodesKeepFinishing() async throws {
+        let config = try fixture(#"""
+            cat >/dev/null
+            echo '{"language":"en","segments":[{"start":0,"end":1,"text":"Hello"}]}'
+            """#)
+        defer { try? FileManager.default.removeItem(atPath: config.executable) }
+        let samples = [Float](repeating: 0.1, count: 16_000)
+        for _ in 0..<32 {
+            async let mic = config.start(language: "en").result(samples: samples)
+            async let system = config.start(language: "en").result(samples: samples)
+            let pair = try await (mic, system)
+            XCTAssertEqual(pair.0.segments.first?.text, "Hello")
+            XCTAssertEqual(pair.1.segments.first?.text, "Hello")
+        }
+    }
+
     func testEarlyExitDoesNotBreakHelperPipe() async throws {
         let config = try fixture("exit 7")
         defer { try? FileManager.default.removeItem(atPath: config.executable) }

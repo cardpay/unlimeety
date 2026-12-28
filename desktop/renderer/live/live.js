@@ -533,12 +533,15 @@
             const prefix = state.crashed
                 ? `Recording interrupted (${state.crashed}) — saved to`
                 : 'Saved to';
-            setStatus('idle', `${prefix} ${result.filePath}`);
+            setStatus('idle', result.audioMissing
+                ? 'No audio was saved. Re-transcription is unavailable. Any final text and notes were saved.'
+                : `${prefix} ${result.filePath}`);
             stopBtn.classList.add('hidden');
             discardBtn.classList.remove('hidden');
             discardBtn.textContent = 'New recording';
             state.finished = true;
             state.saveFailed = false;
+            if (result.audioMissing) return;
             // Mirror the Record tab: jump to the Transcripts tab and open the
             // freshly saved transcript (app.js listens for this event).
             document.dispatchEvent(new CustomEvent('transcript:created', {

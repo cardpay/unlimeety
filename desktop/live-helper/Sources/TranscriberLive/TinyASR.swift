@@ -38,12 +38,15 @@ struct TinyASR: Decodable {
         guard fcntl(run.input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else {
             throw LiveError.model("Cannot configure TinyASR input pipe")
         }
+        // waitUntilExit can strand both live decoders in Foundation run loops after the children exit.
+        run.process.terminationHandler = { [exited = run.exited] _ in exited.signal() }
         try run.process.run()
         return run
     }
 
     struct Run {
         fileprivate let process = Process()
+        fileprivate let exited = DispatchSemaphore(value: 0)
         fileprivate let input = Pipe()
         fileprivate let output = Pipe()
 
@@ -68,7 +71,10 @@ struct TinyASR: Decodable {
                     continuation.resume(with: Result {
                         defer { cancel() }
                         let data = try output.fileHandleForReading.readToEnd() ?? Data()
-                        process.waitUntilExit()
+                        // Only bound the interval after stdout EOF, never transcription time.
+                        guard exited.wait(timeout: .now() + 2) == .success else {
+                            throw LiveError.model("TinyASR exit timed out after closing stdout")
+                        }
                         guard process.terminationStatus == 0 else {
                             throw LiveError.model("TinyASR exited with status \(process.terminationStatus)")
                         }

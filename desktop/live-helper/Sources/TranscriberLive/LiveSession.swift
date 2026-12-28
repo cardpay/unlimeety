@@ -225,16 +225,10 @@ actor LiveSession {
         // Stop audio inputs so no new samples arrive.
         for cap in captures { cap.stop() }
 
-        // Flush in-flight transcription (emits any remaining text segments).
-        for (_, trans) in transcribers {
-            await trans.flush()
-        }
-
-        // Drain any residual mic/system samples to the WAV before we tear
-        // diarization down. After this the writer is finalised and we emit
-        // recordSaved so main.js / the UI know the audio is on disk.
+        // Save captured audio before waiting on a slow decoder. The parent
+        // can terminate this helper while it waits for the last transcript.
         if writer != nil {
-            flushFinal()
+            drainChunk(final: true)
             let frames = writer?.framesWritten ?? 0
             let durationSec = Double(frames) / wavSampleRate
             let savedPath = outputURL?.path ?? ""
@@ -245,6 +239,11 @@ actor LiveSession {
                 "path": savedPath,
                 "durationSec": durationSec,
             ])
+        }
+
+        // Flush in-flight transcription (emits any remaining text segments).
+        for (_, trans) in transcribers {
+            await trans.flush()
         }
 
         // Run batch diarization on the full system buffer, re-label segments
@@ -329,60 +328,32 @@ actor LiveSession {
         }
     }
 
-    private func drainChunk() {
+    private func drainChunk(final: Bool = false) {
         guard writer != nil else { return }
-
-        if let micRec, let systemRec {
-            let take = min(micRec.count(), systemRec.count())
-            guard take > 0 else { return }
-            writeMixed(mic: micRec.takePrefix(take), system: systemRec.takePrefix(take))
-        } else if let micRec {
-            let s = micRec.takeAll()
-            if !s.isEmpty { tryWrite(s) }
-        } else if let systemRec {
-            let s = systemRec.takeAll()
-            if !s.isEmpty { tryWrite(s) }
+        let samples: [Float]
+        if let micRec, let systemRec, let echoCanceller {
+            samples = Self.takeMixed(mic: micRec, system: systemRec, canceller: echoCanceller, final: final)
+        } else {
+            samples = (micRec ?? systemRec)?.takeAll() ?? []
         }
+        if !samples.isEmpty { tryWrite(samples) }
     }
 
-    private func flushFinal() {
-        guard writer != nil else { return }
+    static func takeMixed(mic: RecordSink, system: RecordSink,
+                          canceller: AcousticEchoCanceller, final: Bool = false) -> [Float] {
+        let micCount = mic.count()
+        let systemCount = system.count()
+        let common = min(micCount, systemCount)
+        var mixed = canceller.process(mic: mic.takePrefix(common), system: system.takePrefix(common))
 
-        if let micRec, let systemRec {
-            let common = min(micRec.count(), systemRec.count())
-            if common > 0 {
-                writeMixed(mic: micRec.takePrefix(common), system: systemRec.takePrefix(common))
-            }
-            // After the symmetric part, dump whichever side has a tail left so
-            // the WAV ends at the same wall time as the recording itself rather
-            // than at the lagging stream.
-            let micTail = micRec.takeAll()
-            if !micTail.isEmpty { tryWrite(micTail) }
-            let sysTail = systemRec.takeAll()
-            if !sysTail.isEmpty { tryWrite(sysTail) }
-        } else if let micRec {
-            let s = micRec.takeAll()
-            if !s.isEmpty { tryWrite(s) }
-        } else if let systemRec {
-            let s = systemRec.takeAll()
-            if !s.isEmpty { tryWrite(s) }
+        // Absorb callback jitter, but never let a stalled input hold the
+        // other track in RAM. A solo tail is a mix with a silent peer.
+        let skew = abs(micCount - systemCount)
+        if skew > 0 && (final || skew >= 16_000) {
+            let ahead = micCount > systemCount ? mic : system
+            mixed.append(contentsOf: ahead.takePrefix(skew))
         }
-    }
-
-    private func writeMixed(mic: [Float], system: [Float]) {
-        let n = min(mic.count, system.count)
-        guard n > 0 else { return }
-        var mixed = [Float](repeating: 0, count: n)
-        let cleanedMix = echoCanceller?.process(mic: Array(mic[0..<n]), system: Array(system[0..<n]))
-        for i in 0..<n {
-            // Sum + soft clip. The shared canceller removes only the delayed
-            // mic copy of system audio before this sum.
-            var v = cleanedMix?[i] ?? (mic[i] + system[i])
-            if v >  1 { v =  1 }
-            if v < -1 { v = -1 }
-            mixed[i] = v
-        }
-        tryWrite(mixed)
+        return mixed
     }
 
     private func tryWrite(_ samples: [Float]) {
