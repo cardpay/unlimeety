@@ -158,7 +158,7 @@
       <div class="library-filters" role="group" aria-label="Filter meetings by work left to do">
         <button class="filter-chip active" data-filter="all" aria-pressed="true" title="Every meeting in the library" aria-label="All — every meeting in the library">All <span class="filter-count" data-count="all">0</span></button>
         <button class="filter-chip" data-filter="transcribe" aria-pressed="false" title="Has audio and no transcript yet" aria-label="To transcribe — has audio and no transcript yet">To transcribe <span class="filter-count" data-count="transcribe">0</span></button>
-        <button class="filter-chip" data-filter="retranscribe" aria-pressed="false" title="Has audio and was transcribed with something less accurate than large-v3" aria-label="To re-transcribe — has audio and was transcribed with something less accurate than large-v3">To re-transcribe <span class="filter-count" data-count="retranscribe">0</span></button>
+        <button class="filter-chip" data-filter="retranscribe" aria-pressed="false" title="Has audio and an interrupted transcript or a smaller Whisper model" aria-label="To re-transcribe — has audio and an interrupted transcript or a smaller Whisper model">To re-transcribe <span class="filter-count" data-count="retranscribe">0</span></button>
         <button class="filter-chip" data-filter="enhance" aria-pressed="false" title="Has spoken turns and Enhance has never run on it" aria-label="To enhance — has spoken turns and Enhance has never run on it">To enhance <span class="filter-count" data-count="enhance">0</span></button>
         <button class="filter-chip" data-filter="summarize" aria-pressed="false" title="Has no summary on disk" aria-label="To summarize — has no summary on disk">To summarize <span class="filter-count" data-count="summarize">0</span></button>
       </div>
@@ -375,6 +375,19 @@
                  real-time transcription cares much more about latency than
                  about the last few accuracy percent. -->
             <div id="live-model-grid" class="ts-model-grid live-model-grid">
+              <button type="button" class="ts-model-card is-active" data-model="tinyasr">
+                <div class="ts-model-top">
+                  <span class="ts-radio"><span class="ts-radio-dot"></span></span>
+                  <span class="ts-model-name">TinyASR</span>
+                  <span class="ts-model-tag">Default</span>
+                </div>
+                <div class="ts-model-footer">
+                  <span>~35–40 MB per language pack · ~141 MB for auto-detect</span>
+                  <span class="ts-spacer"></span>
+                  <span class="ts-badge-download" data-action="download-model" title="Download model">↓ download</span>
+                  <span class="ts-model-delete" data-action="delete-model" title="Delete all TinyASR packs" aria-label="Delete all TinyASR packs"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></span>
+                </div>
+              </button>
               <button type="button" class="ts-model-card" data-model="openai_whisper-tiny" data-speed="1.0" data-quality="0.30" data-realtime="20">
                 <div class="ts-model-top">
                   <span class="ts-radio"></span>
@@ -386,11 +399,10 @@
                 </div>
                 <div class="ts-model-footer"><span>77 MB</span><span class="ts-dim">·</span><span>99 languages</span><span class="ts-spacer"></span><span class="ts-badge-download" data-action="download-model" title="Download model">↓ download</span><span class="ts-model-delete" data-action="delete-model" title="Delete from disk" aria-label="Delete model from disk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></span></div>
               </button>
-              <button type="button" class="ts-model-card is-active" data-model="openai_whisper-base" data-speed="0.95" data-quality="0.48" data-realtime="12">
+              <button type="button" class="ts-model-card" data-model="openai_whisper-base" data-speed="0.95" data-quality="0.48" data-realtime="12">
                 <div class="ts-model-top">
-                  <span class="ts-radio"><span class="ts-radio-dot"></span></span>
+                  <span class="ts-radio"></span>
                   <span class="ts-model-name">base</span>
-                  <span class="ts-model-tag is-on">Recommended</span>
                 </div>
                 <div class="ts-model-bars">
                   <div class="ts-bar-row"><span class="ts-bar-label">Speed</span><div class="ts-bar-track"><span class="ts-bar-fill" style="width:95%"></span></div></div>
@@ -402,7 +414,6 @@
                 <div class="ts-model-top">
                   <span class="ts-radio"></span>
                   <span class="ts-model-name">small</span>
-                  <span class="ts-model-tag">Best quality</span>
                 </div>
                 <div class="ts-model-bars">
                   <div class="ts-bar-row"><span class="ts-bar-label">Speed</span><div class="ts-bar-track"><span class="ts-bar-fill" style="width:80%"></span></div></div>
@@ -549,7 +560,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>When you press <strong>Stop &amp; save</strong>, system-audio speakers are auto-labeled locally on your Mac. Choose where audio and transcripts are saved in <strong>Settings → Storage</strong>.</span>
+          <span>After <strong>Stop &amp; save</strong>, TinyASR re-transcribes the recording on your Mac with speaker labels. Choose where audio and transcripts are saved in <strong>Settings → Storage</strong>.</span>
           <button type="button" class="live-diag-toggle" id="live-diag-toggle" aria-expanded="false">Diagnostics</button>
         </footer>
         <pre class="live-diag-panel hidden" id="live-diag-panel" aria-live="polite"></pre>
@@ -810,9 +821,22 @@
             <!-- 01 Model -->
             <div class="ts-sec">
               <div class="ts-sec-head"><span class="ts-sec-kicker">01</span><h3 class="ts-sec-title">Model</h3></div>
-              <div class="ts-sec-hint">Bigger models are slower but more accurate. All models run locally with Metal acceleration.</div>
+              <div class="ts-sec-hint">All models run locally. TinyASR uses a separate command-line tool and downloads language packs on demand.</div>
             </div>
             <div id="ts-model-grid" class="ts-model-grid">
+              <button type="button" class="ts-model-card is-active" data-model="tinyasr">
+                <div class="ts-model-top">
+                  <span class="ts-radio"><span class="ts-radio-dot"></span></span>
+                  <span class="ts-model-name">TinyASR</span>
+                  <span class="ts-model-tag">Default</span>
+                </div>
+                <div class="ts-model-footer">
+                  <span>~35–40 MB per language pack · ~141 MB for auto-detect</span>
+                  <span class="ts-spacer"></span>
+                  <span class="ts-badge-download" data-action="download-model" title="Download model">↓ download</span>
+                  <span class="ts-model-delete" data-action="delete-model" title="Delete all TinyASR packs" aria-label="Delete all TinyASR packs"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></span>
+                </div>
+              </button>
               <button type="button" class="ts-model-card" data-model="openai_whisper-large-v3_turbo" data-speed="0.92" data-quality="0.88" data-realtime="6">
                 <div class="ts-model-top">
                   <span class="ts-radio"></span>
@@ -824,11 +848,10 @@
                 </div>
                 <div class="ts-model-footer"><span>3.2 GB</span><span class="ts-dim">·</span><span>99 languages</span><span class="ts-spacer"></span><span class="ts-badge-installed">✓ installed</span><span class="ts-model-delete" data-action="delete-model" title="Delete from disk" aria-label="Delete model from disk"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg></span></div>
               </button>
-              <button type="button" class="ts-model-card is-active" data-model="openai_whisper-large-v3" data-speed="0.45" data-quality="0.98" data-realtime="3">
+              <button type="button" class="ts-model-card" data-model="openai_whisper-large-v3" data-speed="0.45" data-quality="0.98" data-realtime="3">
                 <div class="ts-model-top">
-                  <span class="ts-radio"><span class="ts-radio-dot"></span></span>
+                  <span class="ts-radio"></span>
                   <span class="ts-model-name">large-v3</span>
-                  <span class="ts-model-tag is-on">Recommended</span>
                 </div>
                 <div class="ts-model-bars">
                   <div class="ts-bar-row"><span class="ts-bar-label">Speed</span><div class="ts-bar-track"><span class="ts-bar-fill" style="width:45%"></span></div></div>
@@ -909,7 +932,7 @@
               <label class="ts-dia-top">
                 <div class="ts-dia-text">
                   <div class="ts-dia-title">Diarize speakers</div>
-                  <div class="ts-dia-sub">pyannote 3.1 · runs after Whisper · adds ~30% to total time</div>
+                  <div class="ts-dia-sub">SpeakerKit · runs after transcription</div>
                 </div>
                 <input type="checkbox" id="ts-diarize-toggle" checked />
                 <span class="ts-switch"></span>
@@ -938,7 +961,7 @@
             </div>
 
             <!-- Advanced -->
-            <details class="ts-advanced">
+            <details class="ts-advanced" id="ts-advanced" hidden>
               <summary class="ts-adv-sum">
                 <span class="ts-adv-chev">›</span>
                 <span>Advanced</span>
@@ -972,7 +995,7 @@
             <div class="ts-footer">
               <div class="ts-eta-box">
                 <div class="ts-eta-top"><span class="ts-eta-sparkle">✦</span><span>Estimated <b id="ts-eta-total">—</b> for the batch</span></div>
-                <div class="ts-eta-sub" id="ts-eta-sub">— · large-v3 turbo · ru · diarize 3 spk · ~6× realtime</div>
+                <div class="ts-eta-sub" id="ts-eta-sub">—</div>
               </div>
               <span class="ts-spacer"></span>
               <button type="button" class="btn btn-ghost" id="ts-btn-save-preset">Save as preset…</button>
@@ -1009,7 +1032,7 @@
 
         <footer class="live-explainer">
           <span class="live-explainer-icon" aria-hidden="true">&#9432;</span>
-          <span>Transcription runs locally via WhisperKit + SpeakerKit. Choose the destination in <strong>Settings → Storage</strong>.</span>
+          <span>Transcription runs locally. Choose the destination in <strong>Settings → Storage</strong>.</span>
         </footer>
       </section>
   </div>

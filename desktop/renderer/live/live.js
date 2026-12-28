@@ -105,11 +105,11 @@
         sources: ['mic', 'system'], // currently active sources
         meterPulse: null,            // setInterval handle for the fake activity meter
         lastSeenAt: { mic: 0, system: 0 }, // timestamps of last segment per source
-        // Currently-selected WhisperKit model. Mirrors `.is-active` on a card
+        // Currently-selected model. Mirrors `.is-active` on a card
         // in #live-model-grid; initialized from whichever card carries the
         // class in the HTML so the UI and state never disagree on first load.
         model: (modelGrid?.querySelector('.ts-model-card.is-active')?.dataset.model)
-            || 'openai_whisper-base',
+            || 'tinyasr',
         // Attendee names from the calendar event the user picked (if any).
         // There's no participants field in the Live UI, so we stash them here
         // and pass them to saveTranscript for the "Participants:" header line.
@@ -170,7 +170,7 @@
     // "✓ installed" badge for cached models.
 
     // Repaint installed/download badges using the Record tab's API
-    // (it's just a filesystem read of the shared WhisperKit cache, so
+    // (it's just a filesystem read of the shared model cache, so
     // both tabs see the same models — fine to reuse here). Also sets
     // .is-installed on the card so the per-card delete icon shows up.
     async function refreshLiveModelBadges() {
@@ -178,7 +178,9 @@
         const getter = window.recordApi?.getInstalledModels;
         if (typeof getter !== 'function') return;
         let installed;
-        try { installed = new Set(await getter()); } catch { return; }
+        const language = state.currentLanguage;
+        try { installed = new Set(await getter(language)); } catch { return; }
+        if (language !== state.currentLanguage) return;
         for (const card of modelGrid.querySelectorAll('.ts-model-card')) {
             const badge = card.querySelector('.ts-badge-installed, .ts-badge-download');
             if (!badge) continue;
@@ -204,7 +206,8 @@
     async function handleDeleteModel(card) {
         const m = card.dataset.model;
         if (!m) return;
-        if (!confirm(`Delete model "${m}" from disk?\n\nIt will be re-downloaded the next time you select it.`)) return;
+        const target = m === 'tinyasr' ? 'all TinyASR language packs' : `model "${m}"`;
+        if (!confirm(`Delete ${target} from disk?\n\nMissing files will download again on next use.`)) return;
         const res = await window.recordApi?.deleteModel?.(m);
         if (res && !res.ok) {
             alert('Delete failed: ' + (res.error || 'unknown'));
@@ -218,7 +221,7 @@
         card.classList.add('is-downloading');
         const originalText = badge.textContent;
         badge.textContent = 'starting…';
-        const res = await window.live?.downloadModel?.(m);
+        const res = await window.live?.downloadModel?.(m, state.currentLanguage);
         card.classList.remove('is-downloading');
         if (!res || !res.ok) {
             badge.textContent = originalText;
@@ -267,9 +270,11 @@
         if (!lang) return;
         for (const s of languageSelect.querySelectorAll('.ts-seg')) {
             s.classList.toggle('is-active', s === seg);
+            s.setAttribute('aria-checked', String(s === seg));
         }
         state.currentLanguage = lang;
         saveLastLanguage(lang);
+        refreshLiveModelBadges();
     });
 
     // ─── Tab switching ───────────────────────────────────────────────────
@@ -343,6 +348,7 @@
         // `finished` flag is only set after a successful save (never during
         // startup), so a session that's still loading is never wiped.
         if (btn.dataset.tab === 'live' && !state.running) {
+            refreshLiveModelBadges();
             // returnToSetup() re-reads the calendar itself, so only the
             // still-on-setup case needs its own refresh here — and only when
             // setup is what's actually on screen. `!state.running` is also true
@@ -607,7 +613,7 @@
                 downloadBox.classList.remove('hidden');
                 progressBar.style.width = (pct * 100).toFixed(1) + '%';
                 if (pct >= 1) {
-                    // Files on disk; WhisperKit still has to load them into
+                    // Files on disk; the helper still has to load them into
                     // memory and start the audio engines. Show that step
                     // separately and wait for the helper's `recording` event.
                     downloadBox.classList.add('hidden');

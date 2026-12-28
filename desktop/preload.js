@@ -108,7 +108,7 @@ contextBridge.exposeInMainWorld('live', {
     start:              (opts)  => ipcRenderer.invoke('live:start', opts),
     stop:               ()      => ipcRenderer.invoke('live:stop'),
     saveTranscript:     (data)  => ipcRenderer.invoke('live:saveTranscript', data),
-    downloadModel:      (name)  => ipcRenderer.invoke('live:downloadModel', name),
+    downloadModel:      (name, language) => ipcRenderer.invoke('live:downloadModel', name, language),
     openScreenSettings: ()      => ipcRenderer.invoke('live:openScreenSettings'),
     micStatus:          ()      => ipcRenderer.invoke('live:micStatus'),
     onEvent:            (cb)    => ipcRenderer.on('live:event', (_e, evt) => cb(evt)),
@@ -169,7 +169,7 @@ contextBridge.exposeInMainWorld('recordApi', {
     // the renderer decides is the language.
     autoQueueTranscribe: (filePath, language, participants, skip) =>
         ipcRenderer.invoke('record:autoQueueTranscribe', filePath, language, participants, skip),
-    getInstalledModels: ()       => ipcRenderer.invoke('record:getInstalledModels'),
+    getInstalledModels: (language) => ipcRenderer.invoke('record:getInstalledModels', language),
     deleteModel:        (name)   => ipcRenderer.invoke('record:deleteModel', name),
     onEvent:            (cb)     => ipcRenderer.on('record:event', (_e, evt) => cb(evt)),
     onListChanged:      (cb)     => ipcRenderer.on('record:listChanged', () => cb()),

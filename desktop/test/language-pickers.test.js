@@ -34,7 +34,7 @@ const PICKERS = ['live-language', 'ts-lang-seg', 'record-setup-lang-seg', 'recor
 function blockOf(id) {
     const open = src.indexOf(`id="${id}"`);
     assert.notStrictEqual(open, -1, `#${id} not found in renderer/index.html — renamed or removed?`);
-    let depth = 0;
+    let depth = 1; // open starts inside the outer div
     for (let i = open; i < src.length; i++) {
         if (src.startsWith('<div', i)) depth++;
         else if (src.startsWith('</div>', i) && --depth === 0) return src.slice(open, i);
@@ -106,4 +106,37 @@ test('the two tccutil troubleshoot blocks cannot drift apart', () => {
         return m[1].trim();
     };
     assert.strictEqual(cmd('record-tcc-reset-cmd'), cmd('live-tcc-reset-cmd'));
+});
+
+test('both model pickers start on TinyASR and keep Whisper available', () => {
+    for (const id of ['live-model-grid', 'ts-model-grid']) {
+        const cards = [...blockOf(id).matchAll(/<button\b[^>]*data-model="([^"]+)"/g)];
+        assert.deepStrictEqual(cards.filter(m => m[0].includes('is-active')).map(m => m[1]), ['tinyasr']);
+        assert.ok(cards.some(m => m[1] === 'openai_whisper-base'));
+    }
+});
+
+test('batch defaults migrate once without replacing presets or sending Whisper options to TinyASR', () => {
+    const record = fs.readFileSync(path.join(__dirname, '../renderer/record/record.js'), 'utf8');
+    const setup = record.slice(record.indexOf('const state = {'), record.indexOf('let presets ='));
+    const build = record.slice(record.indexOf('function buildTranscribeOpts'), record.indexOf('async function startTranscription'));
+    const load = new Function('localStorage', setup + build + '\nreturn buildTranscribeOpts("test.wav");');
+    const store = new Map();
+    const storage = { getItem: k => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+    assert.strictEqual(load(storage).model, 'tinyasr');
+    const old = 'openai_whisper-large-v3';
+    const settings = { model: old, language: 'sr', vadFilter: true, temperature: 0.2, initialPrompt: 'test' };
+    store.set('record.batchSettings', JSON.stringify(settings));
+    store.set('record.batchSettingsVer', '2');
+    const migrated = load(storage);
+    assert.strictEqual(migrated.model, 'tinyasr');
+    assert.strictEqual(migrated.language, 'sr');
+    assert.strictEqual(migrated.diarize, true);
+    for (const key of ['initialPrompt', 'temperature', 'vadFilter']) assert.ok(!(key in migrated));
+    store.set('record.batchSettings', JSON.stringify(settings));
+    assert.strictEqual(load(storage).model, old);
+    store.set('record.batchSettingsVer', '2');
+    store.set('record.activePreset', 'Example');
+    assert.strictEqual(load(storage).model, old);
+    assert.strictEqual(load(storage).vadFilter, true);
 });

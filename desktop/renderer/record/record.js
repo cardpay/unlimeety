@@ -90,6 +90,7 @@
     const tsError        = $('ts-error');
 
     const MODEL_INFO = {
+        tinyasr: { label: 'TinyASR' },
         'openai_whisper-large-v3_turbo': { label: 'large-v3 turbo', realtime: 6 },
         'openai_whisper-large-v3':       { label: 'large-v3',       realtime: 3 },
         'openai_whisper-medium':         { label: 'medium',         realtime: 4 },
@@ -146,7 +147,7 @@
         // same session (no participants field exists in the Record UI).
         calendarParticipants: [],
         batchSettings: {
-            model: 'openai_whisper-large-v3',
+            model: 'tinyasr',
             language: 'auto',
             diarize: true,
             expectedSpeakers: '3',
@@ -197,7 +198,7 @@
     const LS_PRESETS  = 'record.transcribePresets';
     const LS_ACTIVE   = 'record.activePreset';
     const LS_VER      = 'record.batchSettingsVer';
-    const SETTINGS_VER = '2'; // bump when a default must be force-reset on existing installs
+    const SETTINGS_VER = '3'; // bump when a default must be force-reset on existing installs
 
     // Restore last-used settings so the panel reopens where the user left it.
     try {
@@ -207,13 +208,15 @@
         }
     } catch (_) {}
 
-    // One-time migration: earlier builds shipped vadFilter ON by default and
-    // auto-persisted it, which silently dropped ~40% of transcribed speech.
-    // Force it back off once for installs that predate this fix, then stamp
-    // the version so we never override the user's later choice again.
+    // v2 saved large-v3 even when the user never picked a model. Migrate
+    // that default once, leaving named presets and other selections intact.
     try {
-        if (localStorage.getItem(LS_VER) !== SETTINGS_VER) {
-            state.batchSettings.vadFilter = false;
+        const version = Number(localStorage.getItem(LS_VER));
+        if (version < Number(SETTINGS_VER)) {
+            if (version < 2) state.batchSettings.vadFilter = false;
+            if (state.batchSettings.model === 'openai_whisper-large-v3' && !localStorage.getItem(LS_ACTIVE)) {
+                state.batchSettings.model = 'tinyasr';
+            }
             localStorage.setItem(LS_SETTINGS, JSON.stringify(state.batchSettings));
             localStorage.setItem(LS_VER, SETTINGS_VER);
         }
@@ -270,6 +273,7 @@
         presetDirty = false;
         persistBatchSettings();
         applyBatchSettingsToScreen();
+        refreshModelBadges();
         recomputeTsEta();
         renderPresetSelect();
     }
@@ -1078,9 +1082,11 @@
             participants: state.calendarParticipants,
             diarize: bs.diarize,
             numberOfSpeakers,
-            initialPrompt: bs.initialPrompt,
-            temperature: bs.temperature,
-            vadFilter: bs.vadFilter,
+            ...(bs.model === 'tinyasr' ? {} : {
+                initialPrompt: bs.initialPrompt,
+                temperature: bs.temperature,
+                vadFilter: bs.vadFilter,
+            }),
             mergeAdjacent: bs.mergeAdjacent,
         };
     }
@@ -1278,7 +1284,9 @@
     async function refreshModelBadges() {
         if (!tsModelGrid || !api.getInstalledModels) return;
         let installed;
-        try { installed = new Set(await api.getInstalledModels()); } catch { return; }
+        const language = state.batchSettings.language;
+        try { installed = new Set(await api.getInstalledModels(language)); } catch { return; }
+        if (language !== state.batchSettings.language) return;
         for (const card of tsModelGrid.querySelectorAll('.ts-model-card')) {
             const badge = card.querySelector('.ts-badge-installed, .ts-badge-download');
             if (!badge) continue;
@@ -1305,7 +1313,8 @@
     async function handleDeleteRecordModel(card) {
         const m = card.dataset.model;
         if (!m) return;
-        if (!confirm(`Delete model "${m}" from disk?\n\nIt will be re-downloaded the next time it's used.`)) return;
+        const target = m === 'tinyasr' ? 'all TinyASR language packs' : `model "${m}"`;
+        if (!confirm(`Delete ${target} from disk?\n\nMissing files will download again on next use.`)) return;
         const res = await api.deleteModel?.(m);
         if (res && !res.ok) {
             alert('Delete failed: ' + (res.error || 'unknown'));
@@ -1320,8 +1329,8 @@
         const originalText = badge.textContent;
         badge.textContent = 'starting…';
         // Reuse the Live tab's pre-fetch IPC — it's the same shared
-        // WhisperKit cache, so the implementation is identical.
-        const res = await window.live?.downloadModel?.(m);
+        // model cache, so the implementation is identical.
+        const res = await window.live?.downloadModel?.(m, state.batchSettings.language);
         card.classList.remove('is-downloading');
         if (!res || !res.ok) {
             badge.textContent = originalText;
@@ -1347,6 +1356,7 @@
 
     function applyBatchSettingsToScreen() {
         const bs = state.batchSettings;
+        $('ts-advanced').hidden = bs.model === 'tinyasr';
         // Model grid
         if (tsModelGrid) {
             for (const card of tsModelGrid.querySelectorAll('.ts-model-card')) {
@@ -1398,11 +1408,12 @@
         }
         const info = MODEL_INFO[bs.model] || { label: bs.model, realtime: 6 };
         const diarizeMul = bs.diarize ? 1.3 : 1.0;
-        const etaSec = totalSec > 0 ? Math.round((totalSec / info.realtime) * diarizeMul) : 0;
+        const etaSec = totalSec > 0 && info.realtime ? Math.round((totalSec / info.realtime) * diarizeMul) : 0;
         if (tsEtaTotal) tsEtaTotal.textContent = etaSec ? formatDurationLong(etaSec) : '—';
         if (tsEtaSub) {
             const spk = bs.diarize ? `diarize ${bs.expectedSpeakers} spk` : 'no diarization';
-            tsEtaSub.textContent = `${targets.length} ${targets.length === 1 ? 'recording' : 'recordings'} · ${info.label} · ${bs.language} · ${spk} · ~${info.realtime}× realtime`;
+            tsEtaSub.textContent = `${targets.length} ${targets.length === 1 ? 'recording' : 'recordings'} · ${info.label} · ${bs.language} · ${spk}`;
+            if (info.realtime) tsEtaSub.textContent += ` · ~${info.realtime}× realtime`;
         }
     }
 
@@ -1442,6 +1453,7 @@
             const lang = ev.target.closest('.ts-seg')?.dataset.lang;
             if (!lang) return;
             state.batchSettings.language = lang;
+            if (box === tsLangSeg) refreshModelBadges();
             onBatchSettingsChanged();
             applyBatchSettingsToScreen();
             recomputeTsEta();

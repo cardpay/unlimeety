@@ -3,7 +3,7 @@ import AVFoundation
 
 // Orchestrates one live-transcription session:
 //   • starts audio capture (mic + system)
-//   • loads WhisperKit (downloading the chosen model if absent)
+//   • prepares TinyASR or WhisperKit for each source
 //   • pipes audio chunks into per-source StreamingTranscriber instances
 //   • accumulates the full system-audio stream in BatchDiarizer so, at stop
 //     time, SpeakerKit can label each time range with a stable speaker id
@@ -71,8 +71,6 @@ actor LiveSession {
     }
 
     func start() async throws {
-        let modelFolder = try await loadModels()
-
         let wantMic    = config.sources.contains("mic")
         let wantSystem = config.sources.contains("system")
 
@@ -81,11 +79,9 @@ actor LiveSession {
         }
 
         if wantMic {
-            let trans = try await StreamingTranscriber.make(
+            let trans = try await StreamingTranscriber(
                 source: "mic",
-                modelFolder: modelFolder,
-                modelName: config.model,
-                language: config.language,
+                config: config,
                 onFinalized: { _ in /* mic segments need no post-processing */ }
             )
             transcribers["mic"] = trans
@@ -111,11 +107,9 @@ actor LiveSession {
 
         if wantSystem {
             diarizer = BatchDiarizer(modelDir: config.modelDir)
-            let trans = try await StreamingTranscriber.make(
+            let trans = try await StreamingTranscriber(
                 source: "system",
-                modelFolder: modelFolder,
-                modelName: config.model,
-                language: config.language,
+                config: config,
                 onFinalized: { [weak self] seg in
                     await self?.recordSystemFinal(seg: seg)
                 }
@@ -398,18 +392,6 @@ actor LiveSession {
             Helper.log("WAV append error: \(error.localizedDescription)")
             Helper.emit(["type": "error", "message": "wav write failed: \(error.localizedDescription)"])
         }
-    }
-
-    // ─── Model pre-flight ───────────────────────────────────────────────────
-
-    private func loadModels() async throws -> URL {
-        try await ModelLoader.ensureModel(
-            name: config.model,
-            inDir: config.modelDir,
-            onProgress: { pct in
-                Helper.emit(["type": "modelDownload", "progress": pct])
-            }
-        )
     }
 }
 

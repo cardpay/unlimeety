@@ -201,7 +201,7 @@ assert.strictEqual(meetingMatchesFilter(recording({ id: '/r/idle.wav' }), 'trans
 sandbox.activeJobFor = () => null;
 
 // To re-transcribe. Worth redoing means "not the most accurate model available",
-// so the app's own default — large-v3_turbo — is in the queue: turbo → large-v3
+// so large-v3_turbo is in the queue: turbo → large-v3
 // is the upgrade users actually have.
 assert.strictEqual(
     meetingMatchesFilter(meeting({ model: 'openai_whisper-medium', hasAudio: true }), 'retranscribe'),
@@ -236,6 +236,10 @@ sandbox.activeJobFor = () => null;
 
 // The predicate is the filter's own; modelIsStrong() keeps its /large/i meaning
 // so the provenance chip's colour does not move with it.
+assert.strictEqual(modelWorthRedoing('tinyasr'), false);
+assert.strictEqual(sandbox.modelLabel('tinyasr'), 'TinyASR');
+assert.strictEqual(sandbox.modelIsStrong('tinyasr'), true);
+assert.strictEqual(meetingMatchesFilter(meeting({ model: 'tinyasr', hasAudio: true, interrupted: true }), 'retranscribe'), true);
 assert.strictEqual(modelWorthRedoing('openai_whisper-large-v3'), false);
 assert.strictEqual(modelWorthRedoing('openai_whisper-large-v3_turbo'), true);
 assert.strictEqual(modelWorthRedoing('openai_whisper-large-v3_turbo_632MB'), true,
@@ -742,7 +746,7 @@ assert.deepStrictEqual(
 
 // "The most accurate model available" is a claim about the model list, so tie it
 // to the list: shipping a better model should fail here, not quietly empty the
-// queue by leaving large-v3 as the only exempt id.
+// queue by leaving large-v3 as the only exempt Whisper id.
 const cards = [...htmlSrc.matchAll(/data-model="([^"]+)"[^>]*data-quality="([^"]+)"/g)]
     .map((m) => ({ model: m[1], quality: Number(m[2]) }));
 assert.ok(cards.length >= 6, 'the transcription model cards could not be read from index.html');

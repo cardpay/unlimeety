@@ -1628,22 +1628,11 @@ let searchDebounceTimer = null;
 let contentMatches = new Map(); // filePath -> snippet (from full-text content search)
 let searchToken = 0;            // guards against out-of-order async search responses
 
-// Worth re-transcribing means "not the most accurate model available", so this
-// is deliberately NOT modelIsStrong(): that one is `/large/i`, which counts the
-// app's own default `large-v3_turbo` as strong and would leave the queue empty
-// for everyone who never hand-picked a smaller model — while turbo → large-v3 is
-// the one upgrade users actually have. Kept separate because modelIsStrong also
-// colours the provenance chip, and that must not change here.
+// Keep turbo eligible even though it has a strong provenance chip. A repeat
+// run with the default or full large-v3 would leave the meeting in the queue.
 function modelWorthRedoing(id) {
-  // modelLabel() already strips the vendor prefix for the provenance chip; its
-  // underscore-to-space pass does not change the comparison below.
   const variant = modelLabel(id).trim().toLowerCase();
-  // Empty means unknown, not weak — absence of a model line is no evidence.
-  // Everything that is not large-v3 proper is: turbo, medium, small, base, tiny.
-  // WhisperKit also ships size-suffixed ids ("large-v3_947MB"); that IS the best
-  // model, and re-transcribing would only reproduce the same id, so the queue
-  // would never clear. Turbo keeps its own suffixed forms and stays in.
-  return variant !== "" && !/^large-v3( \d+mb)?$/.test(variant);
+  return variant !== "" && variant !== "tinyasr" && !/^large-v3( \d+mb)?$/.test(variant);
 }
 
 // One source of truth per work-queue chip: its match predicate and its
@@ -2640,19 +2629,13 @@ function statusPillHtml(status) {
 }
 
 // ─── Provenance chips (which model transcribed it, did Enhance run) ──────────
-// The header stores the raw WhisperKit id; dropping the vendor prefix and
-// unescaping the variant suffix reproduces every label the Record tab's own
-// model picker shows ("large-v3 turbo", "medium", "base", …), so there is no
-// second table to keep in sync.
 function modelLabel(id) {
+  if (id === "tinyasr") return "TinyASR";
   return String(id || "").replace(/^openai_whisper-/, "").replace(/_/g, " ");
 }
 
-// The `large-*` variants are the accurate ones; everything below them trades
-// accuracy for speed. That is the distinction worth seeing from the list — the
-// exact variant is in the chip's text and tooltip either way.
 function modelIsStrong(id) {
-  return /large/i.test(String(id || ""));
+  return id === "tinyasr" || /large/i.test(String(id || ""));
 }
 
 function modelChipHtml(m) {

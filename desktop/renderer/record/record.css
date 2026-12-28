@@ -651,6 +651,7 @@
     text-align: left;
     color: var(--text-primary);
 }
+.ts-model-card[data-model="tinyasr"] { grid-column: 1 / -1; }
 .ts-model-card:hover { border-color: var(--border-strong); }
 .ts-model-card.is-active {
     background: var(--accent-dim);

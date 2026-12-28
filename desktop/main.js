@@ -72,15 +72,8 @@ queue.onChange((jobs) => {
     mainWindow.webContents.send('queue:changed', jobs);
 });
 
-// Background-queue a bigger, more accurate re-transcription of `filePath` —
-// used by live:saveTranscript (its own session's wav) and record:autoQueueTranscribe.
-// Its own successful completion chains an Enhance pass; see runRecordTranscribeJob's
-// return. Replaces the old autoPipelineQueue: same large-v3/diarize-on defaults,
-// now a visible, cancelable job instead of a silent 2s-polled FIFO.
-// `participants` is optional so live:saveTranscript's two-argument call keeps
-// working; runRecordTranscribeJob is what sanitises and merges it into the
-// transcript's "Participants:" line.
-function queueAutoTranscribe(filePath, language, participants = []) {
+// Record uses its fixed first-pass model. Live queues a full-file second pass.
+function queueAutoTranscribe(filePath, language, participants = [], model = 'tinyasr') {
     let stat;
     try { stat = fs.statSync(filePath); } catch { return null; } // vanished — nothing to queue
     // stat.isFile may be absent from a test double — only ever enforced when
@@ -91,10 +84,7 @@ function queueAutoTranscribe(filePath, language, participants = []) {
         title: path.basename(filePath),
         extra: {
             filePath,
-            model: 'openai_whisper-large-v3',
-            // Falling through to runRecordTranscribeJob's own `|| 'ru'` would
-            // transcribe an unattended recording as Russian on the strength of
-            // a missing field. Detection is the honest answer when nobody said.
+            model,
             language: language || 'auto',
             participants,
             diarize: true,
@@ -4050,6 +4040,22 @@ function liveHelperPath() {
     return path.join(path.dirname(app.getPath('exe')), 'unlimeety-live');
 }
 
+const tinyModels = require('./tinyasr-models');
+
+function tinyDir() {
+    return path.join(app.getPath('userData'), 'models', 'tinyasr', tinyModels.revision);
+}
+
+async function prepareTinyASR(language, progress, cancelled) {
+    const dir = tinyDir();
+    await tinyModels.ensure(dir, language, progress, cancelled);
+    return {
+        dir,
+        executable: process.execPath,
+        script: path.join(app.isPackaged ? process.resourcesPath : __dirname, 'tinyasr-cli.js'),
+    };
+}
+
 function liveModelDir() {
     const dir = path.join(app.getPath('userData'), 'models', 'whisperkit');
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -4282,7 +4288,8 @@ ipcMain.handle('live:start', async (_e, opts) => {
     // model cache lookup — same allow-list as live:downloadModel/
     // record:deleteModel. Falsy is left alone: it takes the built-in default
     // below, which isn't attacker-controlled.
-    if (opts?.model && !WHISPER_MODEL_RE.test(String(opts.model))) {
+    const model = String(opts?.model || 'tinyasr');
+    if (model !== 'tinyasr' && !WHISPER_MODEL_RE.test(model)) {
         return { ok: false, error: 'invalid model name' };
     }
 
@@ -4297,8 +4304,14 @@ ipcMain.handle('live:start', async (_e, opts) => {
     const perm = await ensureMacPermissions();
     if (!perm.ok) return { ok: false, error: perm.error };
 
+    const language = String(opts?.language || 'auto');
+    let tinyasr;
     let outputPath;
     try {
+        if (model === 'tinyasr') {
+            tinyasr = await prepareTinyASR(language, progress => liveSendToRenderer({ type: 'modelDownload', progress }));
+        }
+        if (live.proc) return { ok: false, error: 'Live session already running.' };
         requireStorageFolder('recordings', RECORDINGS_FOLDER);
         outputPath = newRecordingPath(defaultRecordingStem(String(opts?.title || '').trim()));
     } catch (err) { return { ok: false, error: describeFsError(err) }; }
@@ -4309,9 +4322,9 @@ ipcMain.handle('live:start', async (_e, opts) => {
 
     const payload = {
         cmd: 'start',
-        model: String(opts?.model || 'large-v3-turbo'),
+        model, tinyasr,
         modelDir: liveModelDir(),
-        language: String(opts?.language || 'ru'),
+        language,
         sources,
         outputPath,
         // Auto-stop only for an active online meeting: both mic and system.
@@ -4415,10 +4428,19 @@ ipcMain.handle('live:stop', async () => {
 // a one-shot helper, forwards download progress to the renderer via the
 // existing `live:event` channel (events are tagged with `model` so the
 // renderer can route to the correct card), then resolves with ok/error.
-ipcMain.handle('live:downloadModel', async (_e, modelName) => {
+ipcMain.handle('live:downloadModel', async (_e, modelName, language) => {
+    if (!fromMain(_e)) return { ok: false, error: 'Forbidden' };
     if (process.platform !== 'darwin') return { ok: false, error: 'macOS only' };
     if (live.proc) return { ok: false, error: 'a live session is already running' };
 
+    if (modelName === 'tinyasr') {
+        try {
+            await prepareTinyASR(language, progress => liveSendToRenderer({
+                type: 'modelDownloadProgress', model: modelName, progress,
+            }));
+            return { ok: true };
+        } catch (err) { return { ok: false, error: describeFsError(err) }; }
+    }
     if (typeof modelName !== 'string' || !WHISPER_MODEL_RE.test(modelName)) {
         return { ok: false, error: 'invalid model name' };
     }
@@ -4546,7 +4568,7 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         // Which model produced this text. Live runs on whatever the user picked
         // for the session — usually a light one, since it has to keep up with
         // speech; the re-transcription queued below then rewrites this same file
-        // with large-v3 and this line along with it.
+        // with the full-file result and updates this line.
         if (live.model) headerLines.push(`Model: ${live.model}`);
         if (participants.length) headerLines.push(`Participants: ${participants.join(', ')}`);
         if (language) headerLines.push(`Language: ${headerValue(language)}`);
@@ -4594,7 +4616,7 @@ ipcMain.handle('live:saveTranscript', async (_e, payload) => {
         live.model = null;
         live.notes = [];
         live.notesStartedAt = null;
-        // Background-queue a bigger, more accurate re-transcription of this
+        // Queue a full-file re-transcription of this
         // same session, then (on its success) an Enhance pass over the
         // result — no manual action needed. Skipped if the wav never existed
         // or has since vanished; nothing else here depends on it either way.
@@ -4972,6 +4994,7 @@ ipcMain.handle('record:autoQueueTranscribe', (e, filePath, language, participant
         filePath,
         typeof language === 'string' ? language : '',
         Array.isArray(participants) ? participants : [],
+        'openai_whisper-large-v3',
     );
     if (!job) return { ok: false, error: 'Recording is empty or too short to transcribe.' };
     return { ok: true, jobId: job.id };
@@ -5379,7 +5402,7 @@ ipcMain.handle('record:pickAudioFile', async () => {
 // transcribe lane, so the queue guarantees only one of these is ever in
 // flight at a time. Every clean success queues its own Enhance pass; see the
 // return below.
-async function runRecordTranscribeJob(opts, sendEvent) {
+async function runRecordTranscribeJob(opts, sendEvent, cancelled) {
     if (process.platform !== 'darwin') {
         return { ok: false, error: 'Local transcription is macOS-only.' };
     }
@@ -5389,11 +5412,11 @@ async function runRecordTranscribeJob(opts, sendEvent) {
     if (!filePath || !fs.existsSync(filePath)) {
         return { ok: false, error: 'Recording not found.' };
     }
-    const model    = String(opts?.model || 'openai_whisper-large-v3_turbo');
+    const model    = String(opts?.model || 'tinyasr');
     // Same model-cache path.join concern as live:start/live:downloadModel/
     // record:deleteModel — reject before it ever reaches the helper's stdin.
-    if (!WHISPER_MODEL_RE.test(model)) return { ok: false, error: 'invalid model name' };
-    const language = String(opts?.language || 'ru');
+    if (model !== 'tinyasr' && !WHISPER_MODEL_RE.test(model)) return { ok: false, error: 'invalid model name' };
+    const language = String(opts?.language || 'auto');
 
     // Record-tab settings. Sanitised here; the Swift helper treats each as
     // optional and falls back to its own defaults when a field is omitted.
@@ -5443,6 +5466,13 @@ async function runRecordTranscribeJob(opts, sendEvent) {
         return { ok: false, error: describeFsError(err) };
     }
 
+    let tinyasr;
+    if (model === 'tinyasr') {
+        try {
+            tinyasr = await prepareTinyASR(language, progress => sendEvent({ type: 'modelDownload', progress }), cancelled);
+        } catch (err) { return { ok: false, error: describeFsError(err) }; }
+    }
+    let helperError;
     const segments = [];
     let diarSegments = null;
     let detectedLanguage = null;
@@ -5451,6 +5481,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
 
     const spawnRes = spawnHelperWithJsonStdout((evt) => {
         sendEvent(evt);
+        if (evt?.type === 'error') helperError = evt.message;
         if (evt?.type === 'segment' && evt.final === true) segments.push(evt);
         if (evt?.type === 'diarizationComplete' && Array.isArray(evt.segments)) {
             diarSegments = evt.segments;
@@ -5485,7 +5516,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
     transcriber.proc.stdin.write(JSON.stringify({
         cmd: 'transcribeFile',
         path: filePath,
-        model,
+        model, tinyasr,
         modelDir: liveModelDir(),
         language,
         diarize,
@@ -5507,7 +5538,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
 
     if (!segments.length) {
         noteSessionFlushed('transcriber');
-        return { ok: false, error: 'Transcription produced no text.' };
+        return { ok: false, error: helperError || 'Transcription produced no text.' };
     }
 
     // Apply final diarization labels (mirrors LiveSession behaviour).
@@ -5714,7 +5745,7 @@ async function runRecordTranscribeJob(opts, sendEvent) {
 }
 
 queue.registerLane('transcribe', {
-    run: (job, updateProgress) => runRecordTranscribeJob(job.extra, makeTranscribeSink(job, updateProgress)),
+    run: (job, updateProgress) => runRecordTranscribeJob(job.extra, makeTranscribeSink(job, updateProgress), () => job.canceling),
     cancel: () => {
         // Captured now: `transcriber` is a single shared object, and the
         // queue starts the NEXT transcribe job the instant this one settles
@@ -5751,7 +5782,7 @@ ipcMain.handle('record:transcribe', (_e, opts) => {
     return { ok: true, jobId: job.id };
 });
 
-ipcMain.handle('record:getInstalledModels', () => {
+ipcMain.handle('record:getInstalledModels', (_e, language) => {
     const base = path.join(
         app.getPath('userData'), 'models', 'whisperkit',
         'revisions', WHISPER_MODEL_REVISION,
@@ -5765,7 +5796,7 @@ ipcMain.handle('record:getInstalledModels', () => {
         'openai_whisper-base',
         'openai_whisper-tiny',
     ];
-    return known.filter(m => {
+    const installed = known.filter(m => {
         try {
             return fs.readFileSync(path.join(base, m, '.snapshot-revision'), 'utf8') === WHISPER_MODEL_REVISION
                 && ['AudioEncoder.mlmodelc', 'MelSpectrogram.mlmodelc', 'TextDecoder.mlmodelc']
@@ -5774,14 +5805,23 @@ ipcMain.handle('record:getInstalledModels', () => {
                     .every(file => fs.statSync(path.join(base, m, file)).isFile());
         } catch { return false; }
     });
+    if (tinyModels.installed(tinyDir(), language)) installed.push('tinyasr');
+    return installed;
 });
 
-// Remove a WhisperKit model directory from disk. Renderer surfaces this
+// Remove a cached model directory from disk. Renderer surfaces this
 // from the model picker; on success the badge flips back to "↓ download"
 // and the next Start re-downloads it.
 ipcMain.handle('record:deleteModel', async (e, modelName) => {
     if (!fromMain(e)) return { ok: false, error: 'Forbidden' };
     try {
+        if (modelName === 'tinyasr') {
+            if (live.proc || transcriber.proc || tinyModels.busy()) return { ok: false, error: 'Model is in use.' };
+            const dir = tinyDir();
+            if (!fs.existsSync(dir)) return { ok: true, removed: false };
+            fs.rmSync(dir, { recursive: true, force: true });
+            return { ok: true, removed: true };
+        }
         // Tight allow-list on the name shape so an oddly-typed value can't
         // make path.join escape the cache directory.
         if (typeof modelName !== 'string' || !WHISPER_MODEL_RE.test(modelName)) {

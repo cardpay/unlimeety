@@ -36,7 +36,7 @@
             "job-queue.js",
             "local-model-download.js",
             "local-model-manifest.js",
-            "local-model-download.js",
+            "tinyasr-models.js",
             "renderer/**",
             "build/**",
             "update-service.js",
@@ -71,6 +71,7 @@
             "entitlements": "build/entitlements.mac.plist",
             "entitlementsInherit": "build/entitlements.mac.inherit.plist",
             "sign": "build/sign-mac.cjs",
+            "extraResources": ["tinyasr-cli.js"],
             "extraFiles": [
                 {
                     "from": "live-helper/.build/release/unlimeety-live",

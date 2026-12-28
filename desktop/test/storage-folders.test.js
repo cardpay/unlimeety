@@ -53,6 +53,7 @@ const setup = new Function(
     } };
     let lastSelfWrite;
     function findExistingSummaryPath() { return null; }
+    async function prepareTinyASR() { return {}; }
     function liveModelDir() { return '/mock-models'; }
     function noteSessionFlushed() {}
     function readNotesSidecar() { return []; }

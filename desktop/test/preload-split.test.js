@@ -245,7 +245,7 @@ test('record:getInstalledModels only advertises complete snapshots at the pinned
     try {
         const revision = new Function(`${sliceConstVar('WHISPER_MODEL_REVISION')}\nreturn WHISPER_MODEL_REVISION;`)();
         const src = `${sliceConstVar('WHISPER_MODEL_REVISION')}\nreturn ${sliceIpcHandlerFn('record:getInstalledModels')};`;
-        const handler = new Function('app', 'path', 'fs', src)({ getPath: () => root }, path, fs);
+        const handler = new Function('app', 'path', 'fs', 'tinyModels', 'tinyDir', src)({ getPath: () => root }, path, fs, require('../tinyasr-models'), () => root);
         const base = path.join(root, 'models', 'whisperkit');
         const folder = path.join(base, 'revisions', revision, 'models', 'argmaxinc', 'whisperkit-coreml', 'openai_whisper-base');
         const legacy = path.join(base, 'models', 'argmaxinc', 'whisperkit-coreml', 'openai_whisper-tiny', 'AudioEncoder.mlmodelc');

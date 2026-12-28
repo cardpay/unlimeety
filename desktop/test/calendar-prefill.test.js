@@ -134,7 +134,7 @@ function loadLiveLifecycle(events = [], { calendarAvailable = true } = {}) {
         srcMicCheck: { checked: true }, srcSystemCheck: { checked: false },
         configureLanes() {}, setStatus() {}, showSetupError() {},
         startTimer() {}, startMeterPulse() {}, stopTimer() {}, stopMeterPulse() {},
-        refreshMicStatus() {}, setLevelMeter() {}, updateAskAiAvailability() {},
+        refreshLiveModelBadges() {}, refreshMicStatus() {}, setLevelMeter() {}, updateAskAiAvailability() {},
         updateLiveRecordingIndicator() {}, switchTab() {}, defaultTitle: () => 'Timestamp fallback',
         CustomEvent: function (type, options) { Object.assign(this, { type }, options); },
         started: [], saved: [], saveResult: { ok: true, filePath: '/synthetic/transcript.txt' },

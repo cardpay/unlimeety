@@ -14,6 +14,8 @@ import Foundation
 //   transcribe a saved file:
 //     {"cmd":"transcribeFile","path":"/abs/.../recording.wav",
 //      "model":"large-v3-turbo","modelDir":"/abs/path","language":"ru"}
+//   Both start and transcribeFile require tinyasr: {dir, executable, script}
+//   when model is "tinyasr".
 //   list calendar events around now (one-shot; no session started):
 //     {"cmd":"listCalendarEvents","windowBackMinutes":120,"windowForwardMinutes":480,
 //      "calendarIds":["…"]}   // optional: restrict to these calendars (omit = all)
@@ -72,6 +74,7 @@ struct StartCommand: Decodable {
     let model: String
     let modelDir: String
     let language: String
+    let tinyasr: TinyASR?
     let sources: [String]
     let outputPath: String?
     let autoStopOnMeetingEnd: Bool?

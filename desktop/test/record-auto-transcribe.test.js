@@ -300,7 +300,7 @@ function sliceMainFunction(name) {
 // sibling assertions below for that).
 const fakeFsLongEnough = { statSync: () => ({ size: 1000 }) };
 
-test('queueAutoTranscribe submits a fixed large-v3 diarized job with participants', () => {
+test('queueAutoTranscribe defaults to a TinyASR diarized second pass with participants', () => {
     // The renderer tests stop at the IPC boundary. This is the other end: the
     // only reason the participants parameter exists is that it reaches `extra`,
     // where runRecordTranscribeJob reads it for the "Participants:" header.
@@ -317,7 +317,7 @@ test('queueAutoTranscribe submits a fixed large-v3 diarized job with participant
     assert.strictEqual(submitted.length, 1);
     const { type, opts } = submitted[0];
     assert.strictEqual(type, 'transcribe');
-    assert.strictEqual(opts.extra.model, 'openai_whisper-large-v3');
+    assert.strictEqual(opts.extra.model, 'tinyasr');
     assert.strictEqual(opts.extra.diarize, true);
     assert.strictEqual(opts.extra.language, 'sr');
     assert.deepStrictEqual(opts.extra.participants, ['Ada', 'Grace']);
@@ -344,8 +344,6 @@ test('queueAutoTranscribe defaults an absent language to detection, not Russian'
         { basename: (p) => p.split('/').pop() },
         fakeFsLongEnough,
     );
-    // runRecordTranscribeJob's own fallback is 'ru'. Reaching it would transcribe
-    // an unattended recording as Russian on the strength of a missing field.
     fn('/rec/a.wav', '');
     assert.strictEqual(submitted[0].extra.language, 'auto');
 });
@@ -394,7 +392,10 @@ test('record:autoQueueTranscribe surfaces an error instead of throwing when queu
         { ok: false, error: 'Recording is empty or too short to transcribe.' },
     );
 
-    const handlerReturningJob = factory(darwin, () => true, () => ({ id: 'job1' }), () => true, new Set());
+    const handlerReturningJob = factory(darwin, () => true, (_file, _language, _participants, model) => {
+        assert.equal(model, 'openai_whisper-large-v3');
+        return { id: 'job1' };
+    }, () => true, new Set());
     assert.deepStrictEqual(handlerReturningJob(null, '/rec/real.wav', 'en', []), { ok: true, jobId: 'job1' });
 });
 
@@ -402,7 +403,7 @@ test("live:saveTranscript threads calendarParticipants into its own auto-queued 
     // live:saveTranscript computes `calendarParticipants` and writes it into the
     // header it saves, but the auto-queued re-transcription that follows used to
     // call queueAutoTranscribe with only 2 arguments — dropping the calendar
-    // attendees from the large-v3 pass that overwrites the same file minutes
+    // attendees from the second pass that overwrites the same file minutes
     // later. A regex guard because the handler is an inline arrow, not a named
     // function sliceMainFunction() could isolate and execute.
     const start = MAIN.indexOf("ipcMain.handle('live:saveTranscript'");

@@ -17,7 +17,11 @@ actor StreamingTranscriber {
 
     private let source: String
     private let language: String
-    private let kit: WhisperKit
+    private enum Engine {
+        case whisper(WhisperKit)
+        case tinyasr(TinyASR)
+    }
+    private let engine: Engine
 
     // Called once per finalized text segment, so LiveSession can stash it.
     private let onFinalized: (Segment) async -> Void
@@ -97,44 +101,30 @@ actor StreamingTranscriber {
         return Set(raw.map { canonicalize($0) })
     }()
 
-    static func make(
+    init(
         source: String,
-        modelFolder: URL,
-        modelName: String,
-        language: String,
+        config: StartCommand,
         onFinalized: @escaping (Segment) async -> Void
-    ) async throws -> StreamingTranscriber {
-        // `modelFolder` already points at the variant directory containing
-        // the `.mlmodelc` files (resolved by `ModelLoader.ensureModel`), so
-        // we disable WhisperKit's own download logic.
-        let config = WhisperKitConfig(
-            model: modelName,
-            modelFolder: modelFolder.path,
-            verbose: false,
-            logLevel: .error,
-            prewarm: true,
-            load: true,
-            download: false
-        )
-        let kit = try await WhisperKit(config)
-        return StreamingTranscriber(
-            source: source,
-            language: language,
-            kit: kit,
-            onFinalized: onFinalized
-        )
-    }
-
-    private init(
-        source: String,
-        language: String,
-        kit: WhisperKit,
-        onFinalized: @escaping (Segment) async -> Void
-    ) {
+    ) async throws {
         self.source = source
-        self.language = language
-        self.kit = kit
+        self.language = config.language
         self.onFinalized = onFinalized
+        if config.model == "tinyasr" {
+            engine = .tinyasr(try TinyASR.checked(config.tinyasr))
+        } else {
+            let folder = try await ModelLoader.ensureModel(name: config.model, inDir: config.modelDir, onProgress: { pct in
+                Helper.emit(["type": "modelDownload", "progress": pct])
+            })
+            engine = .whisper(try await WhisperKit(WhisperKitConfig(
+                model: config.model,
+                modelFolder: folder.path,
+                verbose: false,
+                logLevel: .error,
+                prewarm: true,
+                load: true,
+                download: false
+            )))
+        }
     }
 
     // ─── Feed loop ──────────────────────────────────────────────────────────
@@ -237,29 +227,37 @@ actor StreamingTranscriber {
         }
 
         do {
-            let options = DecodingOptions(
-                verbose: false,
-                task: .transcribe,
-                language: language == "auto" ? nil : language,
-                temperature: 0.0,
-                temperatureFallbackCount: 0,
-                withoutTimestamps: true,
-                suppressBlank: true,
-                compressionRatioThreshold: 2.4,
-                logProbThreshold: -1.0,
-                noSpeechThreshold: 0.6
-            )
-            let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
-            let text = results.map { $0.text }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { return }
-            if Self.isNonSpeechMarker(text) { return }
+            let text: String
+            switch engine {
+            case .tinyasr(let cli):
+                let result = try await cli.start(language: language).result(samples: samples)
+                text = result.segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty { return }
+            case .whisper(let kit):
+                let options = DecodingOptions(
+                    verbose: false,
+                    task: .transcribe,
+                    language: language == "auto" ? nil : language,
+                    temperature: 0.0,
+                    temperatureFallbackCount: 0,
+                    withoutTimestamps: true,
+                    suppressBlank: true,
+                    compressionRatioThreshold: 2.4,
+                    logProbThreshold: -1.0,
+                    noSpeechThreshold: 0.6
+                )
+                let results = try await kit.transcribe(audioArray: samples, decodeOptions: options)
+                text = results.map { $0.text }.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+                if text.isEmpty { return }
+                if Self.isNonSpeechMarker(text) { return }
 
-            // Post-decode hallucination denylist: drop boilerplate end-card
-            // phrases that Whisper emits on near-silence / noise.
-            let canon = Self.canonicalize(text)
-            if Self.hallucinationPhrases.contains(canon) {
-                Helper.log("filtered hallucination (\(source)): \(text)")
-                return
+                // Post-decode hallucination denylist: drop boilerplate end-card
+                // phrases that Whisper emits on near-silence / noise.
+                let canon = Self.canonicalize(text)
+                if Self.hallucinationPhrases.contains(canon) {
+                    Helper.log("filtered hallucination (\(source)): \(text)")
+                    return
+                }
             }
 
             let durSec = Double(samples.count) / Double(sampleRate)
@@ -285,7 +283,11 @@ actor StreamingTranscriber {
         } catch is CancellationError {
             return
         } catch {
-            Helper.log("decode error (\(source)): \(error.localizedDescription)")
+            let message = "decode error (\(source)): \(error.localizedDescription)"
+            Helper.log(message)
+            if final, case .tinyasr = engine {
+                Helper.emit(["type": "error", "message": message])
+            }
         }
     }
 

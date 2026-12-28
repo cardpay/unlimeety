@@ -2,7 +2,7 @@
 
 A macOS app that records and transcribes any audio — meetings, calls, interviews, voice notes —
 **entirely on your Mac**. Speech recognition and speaker diarization run locally through
-WhisperKit / CoreML: no audio ever leaves the machine, no account, no per-minute pricing, no bot
+TinyASR or WhisperKit and SpeakerKit. No audio leaves the machine. No account, no per-minute pricing, no bot
 joining your call. Summarization is then done by an LLM of your choice, and that choice can be a
 local one too.
 
@@ -187,8 +187,8 @@ the follow-up, export or share it.
 - Meetings lists and searches the active desktop storage folders and pairs recordings
   with their transcripts across those folders.
 - Filter by work left to do, each chip carrying its own count: `All`, `To transcribe` (audio with
-  no transcript), `To re-transcribe` (has audio and came from a model less accurate than
-  `large-v3` — a transcript with no `Model:` line is never queued), `To enhance` (has spoken turns,
+  no transcript), `To re-transcribe` (has audio and a known model other than
+  TinyASR or full `large-v3`), `To enhance` (has spoken turns,
   never enhanced), `To summarize` (no summary on disk). A transcript that cannot be read appears
   under `All` only, wearing a single **Couldn't read** badge instead of chips that would be guesses.
 - Each card shows which model produced the text and four present/absent chips — audio, transcript,
@@ -221,9 +221,10 @@ the follow-up, export or share it.
 - Six Whisper variants, 99 languages each: `tiny` (77 MB, ~20× realtime), `base` (147 MB, ~12×),
   `small` (487 MB, ~8×), `medium` (1.5 GB, ~4×), `large-v3 turbo` (3.2 GB, ~6×) and `large-v3`
   (3.1 GB, ~3×). Download and delete them from inside the app.
-- The Live tab deliberately offers only the three smallest — real-time cares about latency far more
-  than the last few percent of accuracy. Everywhere else the default is `large-v3`, and the
-  automatic run after **Stop & save** always uses it.
+- TinyASR is the default for Live, the full recording pass after Live, and manual re-transcription.
+  Named presets keep their model. Older batch settings without a preset migrate from the previous
+  `large-v3` default once. You can select Whisper again at any time.
+- The Record tab's automatic first pass after **Stop & save** still uses Whisper large-v3.
 
 **Notes while you record**
 - The Live tab opens a small floating note window that stays above full-screen apps; the Record tab
@@ -270,9 +271,16 @@ Open **System Settings → Privacy & Security**, find both items in the left rai
 
 > If you only use the Chrome extension (captions, not on-device transcription), these permissions are not required.
 
-### Step 3. First launch — Whisper model download
+### Step 3. Download a speech model
 
-The first time you start a session, Unlimeety downloads the selected Whisper model into `~/Library/Application Support/Unlimeety/models/whisperkit/`. The **Live** tab defaults to `base` (147 MB); everything that transcribes after the fact — the **Record** tab's automatic run and the transcribe-settings screen — uses `large-v3` (3.1 GB), since it is not racing speech and can afford the accuracy. This happens once per model; later sessions reuse the cache. A progress indicator is shown while it downloads — be on Wi-Fi for the first run.
+Download a model from its card before a meeting or let the app fetch it on first use.
+Recording starts after the download. TinyASR needs about 35–40 MB for a selected language
+or 141 MB for Auto. Auto selects English, Russian, Serbian, Spanish, German or French per
+Live chunk and once per saved file, using the first ten-second block with detected speech.
+For short utterances or multilingual meetings, select the primary language or try Whisper.
+
+The app caches downloads under `~/Library/Application Support/Unlimeety/models/`.
+Deleting TinyASR removes all its language packs. Whisper downloads are independent.
 
 ### Step 4. Install the Chrome extension (optional — Google Meet only)
 
@@ -305,7 +313,7 @@ API keys are encrypted with Electron `safeStorage` (Keychain on macOS).
 **Capturing** — three independent paths:
 
 - **Live tab** (any app — Zoom, Teams, Meet, a browser, a room): open Unlimeety → **Live** tab → pick language and model → **Start**. Mic and system audio are transcribed and diarized locally; **Stop** saves the transcript plus the `.wav`. Or just wait: if auto-detect is on, Unlimeety offers to start recording the moment a call begins.
-- **Record tab**: records to `.wav` without live transcription, so it costs almost nothing while the call runs. Pick the transcription language on the recording screen — thirty seconds in you know which one it is. On **Stop & save** a large-v3 diarized transcription starts automatically and an Enhance pass follows; watch both in the queue panel. There is deliberately no model picker here: the background run is always the most accurate one. The transcribe-settings screen is still there to re-run a recording with different settings, or to transcribe several at once. Also imports existing audio files.
+- **Record tab**: records to `.wav` without live transcription, so it costs almost nothing while the call runs. Pick the transcription language on the recording screen — thirty seconds in you know which one it is. On **Stop & save** a large-v3 diarized transcription starts automatically and an Enhance pass follows; watch both in the queue panel. There is deliberately no model picker here: the background run uses a fixed model. The transcribe-settings screen is still there to re-run a recording with different settings, or to transcribe several at once. Also imports existing audio files.
 
   ![The Record tab's start screen: language, microphone and system-audio toggles, an optional title with calendar prefill, and Start recording](docs/screenshot-record-light.png)
 - **Chrome extension** (Google Meet only, uses Meet's captions): join a call → the **Unlimeety** panel appears bottom-right → pick a language (Russian / English / Serbian) → click **record**. On **Save** or when you leave the call, the transcript lands in `~/Downloads/Meet_Transcripts/` and opens in the desktop app. Note that **Auto-start recording is on by default** — it begins the moment the call looks active, and switches Meet's captions on to do it. Untick it in the panel if you want the record button to be the only thing that ever starts a recording.
@@ -333,10 +341,22 @@ with the transcript (`⌘/`), draft the follow-up, export or share it. See
 The main application: capture, on-device transcription and diarization, transcript library, editor,
 summarization. Feature list is in [What it does](#what-it-does) above.
 
-Under the hood, everything speech-related runs in a Swift helper process built on
-[`argmax-oss-swift`](https://github.com/argmaxinc/argmax-oss-swift) (WhisperKit + SpeakerKit, CoreML)
-— which is why the interesting half of the app is Apple-Silicon-only. Electron handles the UI, the
-library and the LLM calls.
+The Swift helper captures audio and uses [SpeakerKit and WhisperKit](https://github.com/argmaxinc/argmax-oss-swift).
+For TinyASR it starts a separate [command-line program](desktop/tinyasr-cli.js) with Electron in Node mode.
+The same program runs independently with Node from the repository root.
+
+```sh
+node desktop/tinyasr-cli.js "$MODEL_DIR" en < mono-16khz.f32le
+```
+
+Set `MODEL_DIR` to the downloaded revision directory under `models/tinyasr/`.
+Standard input takes 16 kHz mono little-endian Float32 PCM. Standard output returns JSON with
+the language and timed text segments in seconds. The CLI has no network calls.
+
+The app source remains MIT. The [upstream TinyASR engine and models](https://github.com/dkaraush/tinyasr#license)
+are GPL-3.0-or-later. They download directly from upstream and are excluded from the app bundle.
+The [manifest](desktop/tinyasr-models.js) pins the revision, sizes and SHA-256 digests.
+Review GPL obligations before redistributing the engine or models.
 
 ---
 
@@ -380,7 +400,7 @@ ask Bob about the staging rollout date
 ```
 
 The desktop app writes the same header and adds provenance of its own — `Model:` naming the
-WhisperKit model that produced the text, `Enhanced:` once the proofreading pass has run over it
+speech model that produced the text, `Enhanced:` once the proofreading pass has run over it
 (`Enhance-Attempted:` if it ran and rejected everything), `Source:` for the audio it came from, and
 `Status: PARTIAL …` on a transcription that was cut short. The card in the Meetings list turns those
 into chips, and the ⓘ panel shows them in full. Its turn timestamps are offsets into the recording
@@ -488,7 +508,7 @@ unlimeety/
 
 ## Security & privacy notes
 
-- **Audio and transcription never leave the Mac.** Transcription (WhisperKit) and
+- **Audio and transcription never leave the Mac.** Transcription (TinyASR or WhisperKit) and
   diarization run on-device on every configuration; the browser extension saves
   transcripts to local files only and makes no network requests.
 - **Summarization talks to the cloud by default.** The default provider, Claude Code,
