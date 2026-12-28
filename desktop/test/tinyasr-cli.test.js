@@ -8,7 +8,9 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 
 function run(dir, language, input = Buffer.alloc(0)) {
-    return spawnSync(process.execPath, [path.join(__dirname, '../tinyasr-cli.js'), dir, language], {
+    const cli = process.env.TINYASR_CLI;
+    const args = cli ? [dir, language] : [path.join(__dirname, '../tinyasr-cli.js'), dir, language];
+    return spawnSync(cli || process.execPath, args, {
         input, encoding: 'utf8',
     });
 }

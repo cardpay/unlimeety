@@ -72,8 +72,8 @@ queue.onChange((jobs) => {
     mainWindow.webContents.send('queue:changed', jobs);
 });
 
-// Record uses its fixed first-pass model. Live queues a full-file second pass.
-function queueAutoTranscribe(filePath, language, participants = [], model = 'tinyasr') {
+// Record and Live share the same full-file transcription settings.
+function queueAutoTranscribe(filePath, language, participants = []) {
     let stat;
     try { stat = fs.statSync(filePath); } catch { return null; } // vanished — nothing to queue
     // stat.isFile may be absent from a test double — only ever enforced when
@@ -84,7 +84,7 @@ function queueAutoTranscribe(filePath, language, participants = [], model = 'tin
         title: path.basename(filePath),
         extra: {
             filePath,
-            model,
+            model: 'tinyasr',
             language: language || 'auto',
             participants,
             diarize: true,
@@ -4049,11 +4049,8 @@ function tinyDir() {
 async function prepareTinyASR(language, progress, cancelled) {
     const dir = tinyDir();
     await tinyModels.ensure(dir, language, progress, cancelled);
-    return {
-        dir,
-        executable: process.execPath,
-        script: path.join(app.isPackaged ? process.resourcesPath : __dirname, 'tinyasr-cli.js'),
-    };
+    if (app.isPackaged) return { dir, executable: path.join(path.dirname(process.execPath), 'tinyasr-cli') };
+    return { dir, executable: process.execPath, script: path.join(__dirname, 'tinyasr-cli.js') };
 }
 
 function liveModelDir() {
@@ -4994,7 +4991,6 @@ ipcMain.handle('record:autoQueueTranscribe', (e, filePath, language, participant
         filePath,
         typeof language === 'string' ? language : '',
         Array.isArray(participants) ? participants : [],
-        'openai_whisper-large-v3',
     );
     if (!job) return { ok: false, error: 'Recording is empty or too short to transcribe.' };
     return { ok: true, jobId: job.id };

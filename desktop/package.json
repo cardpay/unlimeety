@@ -10,13 +10,14 @@
         "screenshots": "node scripts/screenshots.mjs",
         "dev": "electron . --dev",
         "build:helper": "cd live-helper && swift build -c release && codesign --force --sign \"Developer ID Application\" --options runtime --entitlements ../build/entitlements.live-helper.plist --timestamp .build/release/unlimeety-live",
+        "build:tinyasr": "node scripts/build-tinyasr.mjs",
         "build:runner": "node local-llm/fetch-runner.mjs && codesign --force --sign \"Developer ID Application\" --options runtime --entitlements build/entitlements.runner.plist --timestamp local-llm/bin/*",
-        "build:mac": "npm run build:runner && npm run build:helper && electron-builder --mac --arm64 --publish never",
-        "build:mac:arm64": "npm run build:runner && npm run build:helper && electron-builder --mac --arm64 --publish never",
+        "build:mac": "npm run build:runner && npm run build:helper && npm run build:tinyasr && electron-builder --mac --arm64 --publish never",
+        "build:mac:arm64": "npm run build:runner && npm run build:helper && npm run build:tinyasr && electron-builder --mac --arm64 --publish never",
         "notarize:dmg": "codesign --force --sign \"Developer ID Application\" --timestamp dist/Unlimeety-arm64.dmg && xcrun notarytool submit dist/Unlimeety-arm64.dmg --keychain-profile \"$APPLE_KEYCHAIN_PROFILE\" --wait && xcrun stapler staple dist/Unlimeety-arm64.dmg",
         "build:win": "electron-builder --win",
         "build:linux": "electron-builder --linux",
-        "build:all": "npm run build:runner && npm run build:helper && electron-builder --mac --arm64 --win --linux",
+        "build:all": "npm run build:runner && npm run build:helper && npm run build:tinyasr && electron-builder --mac --arm64 --win --linux",
         "verify:update": "node scripts/verify-update-release.mjs"
     },
     "build": {
@@ -71,8 +72,12 @@
             "entitlements": "build/entitlements.mac.plist",
             "entitlementsInherit": "build/entitlements.mac.inherit.plist",
             "sign": "build/sign-mac.cjs",
-            "extraResources": ["tinyasr-cli.js"],
+            "extraResources": ["out/node-LICENSE.txt"],
             "extraFiles": [
+                {
+                    "from": "out/tinyasr-cli",
+                    "to": "MacOS/tinyasr-cli"
+                },
                 {
                     "from": "live-helper/.build/release/unlimeety-live",
                     "to": "MacOS/unlimeety-live"

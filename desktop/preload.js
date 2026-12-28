@@ -165,7 +165,7 @@ contextBridge.exposeInMainWorld('recordApi', {
     // queueApi.cancel(jobId) now.
     transcribe:         (opts)   => ipcRenderer.invoke('record:transcribe', opts),
     // Fired the moment a recording is saved. Takes no settings: the model is
-    // fixed to large-v3 in main and diarization is always on, so the only thing
+    // fixed to TinyASR in main and diarization is always on, so the only thing
     // the renderer decides is the language.
     autoQueueTranscribe: (filePath, language, participants, skip) =>
         ipcRenderer.invoke('record:autoQueueTranscribe', filePath, language, participants, skip),

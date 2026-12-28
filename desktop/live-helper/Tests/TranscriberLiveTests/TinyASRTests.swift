@@ -4,11 +4,11 @@ import XCTest
 final class TinyASRTests: XCTestCase {
     func testLiveDecodeUsesExternalProcessAndFlushesFinal() async throws {
         let config = try fixture(#"""
-            test "$ELECTRON_RUN_AS_NODE" = 1 && test "$2" = en || exit 1
+            test -z "$ELECTRON_RUN_AS_NODE" && test "$2" = en || exit 1
             test "$(wc -c)" -eq 64000 || exit 2
             echo '{"language":"en","segments":[{"start":0,"end":0.9,"text":"Hello"}]}'
             """#)
-        defer { try? FileManager.default.removeItem(atPath: config.script) }
+        defer { try? FileManager.default.removeItem(atPath: config.executable) }
         let start = StartCommand(cmd: "start", model: "tinyasr", modelDir: config.dir, language: "en",
                                  tinyasr: config, sources: ["mic"], outputPath: nil, autoStopOnMeetingEnd: false)
         var finals: [LiveSession.FinalizedSegment] = []
@@ -22,7 +22,7 @@ final class TinyASRTests: XCTestCase {
 
     func testEarlyExitDoesNotBreakHelperPipe() async throws {
         let config = try fixture("exit 7")
-        defer { try? FileManager.default.removeItem(atPath: config.script) }
+        defer { try? FileManager.default.removeItem(atPath: config.executable) }
         let run = try config.start(language: "auto")
         do {
             _ = try await run.result(samples: Array(repeating: 0.1, count: 320_000))
@@ -35,7 +35,8 @@ final class TinyASRTests: XCTestCase {
     private func fixture(_ script: String) throws -> TinyASR {
         let dir = FileManager.default.temporaryDirectory
         let file = dir.appendingPathComponent(UUID().uuidString)
-        try script.write(to: file, atomically: true, encoding: .utf8)
-        return TinyASR(dir: dir.path, executable: "/bin/sh", script: file.path)
+        try ("#!/bin/sh\n" + script).write(to: file, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        return TinyASR(dir: dir.path, executable: file.path, script: nil)
     }
 }

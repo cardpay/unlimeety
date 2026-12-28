@@ -110,7 +110,7 @@ test('passes an unrecognised persisted language through unchanged', () => {
 });
 
 test('skips a sub-second recording — nothing there to transcribe', () => {
-    // A mis-clicked Start/Stop would otherwise spend a large-v3 run to fail
+    // A mis-clicked Start/Stop would otherwise spend a TinyASR run to fail
     // with "produced no text". The wav is still saved and still listed under
     // "To transcribe", so the user loses nothing.
     assert.strictEqual(autoTranscribeArgs({ path: '/rec/a.wav', durationSec: 0.4 }, stateWith()), null);
@@ -242,7 +242,7 @@ test('the idle screen banner follows the queue, not this tab\'s own bookkeeping'
 test('the auto path is never routed through the batch settings plumbing', () => {
     // buildTranscribeOpts carries the settings screen's model choice. Sending
     // the on-stop run through it would reintroduce a second model source next
-    // to main's fixed large-v3.
+    // to main's fixed TinyASR.
     const handler = src.slice(src.indexOf("case 'recordSaved':"));
     const body = handler.slice(0, handler.indexOf('break;'));
     assert.strictEqual(/buildTranscribeOpts|startTranscription/.test(body), false);
@@ -300,7 +300,7 @@ function sliceMainFunction(name) {
 // sibling assertions below for that).
 const fakeFsLongEnough = { statSync: () => ({ size: 1000 }) };
 
-test('queueAutoTranscribe defaults to a TinyASR diarized second pass with participants', () => {
+test('queueAutoTranscribe submits a diarized TinyASR job with participants', () => {
     // The renderer tests stop at the IPC boundary. This is the other end: the
     // only reason the participants parameter exists is that it reaches `extra`,
     // where runRecordTranscribeJob reads it for the "Participants:" header.
@@ -392,10 +392,16 @@ test('record:autoQueueTranscribe surfaces an error instead of throwing when queu
         { ok: false, error: 'Recording is empty or too short to transcribe.' },
     );
 
-    const handlerReturningJob = factory(darwin, () => true, (_file, _language, _participants, model) => {
-        assert.equal(model, 'openai_whisper-large-v3');
-        return { id: 'job1' };
-    }, () => true, new Set());
+    const queueAuto = new Function('queue', 'path', 'fs',
+        `${sliceMainFunction('queueAutoTranscribe')}
+return queueAutoTranscribe;`)(
+        { submit: (_type, _file, { extra }) => {
+            assert.equal(extra.model, 'tinyasr');
+            assert.equal(extra.language, 'en');
+            assert.equal(extra.diarize, true);
+            return { id: 'job1' };
+        } }, path, fakeFsLongEnough);
+    const handlerReturningJob = factory(darwin, () => true, queueAuto, () => true, new Set());
     assert.deepStrictEqual(handlerReturningJob(null, '/rec/real.wav', 'en', []), { ok: true, jobId: 'job1' });
 });
 

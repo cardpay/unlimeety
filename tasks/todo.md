@@ -11,3 +11,14 @@
   Verified Live partial/final text and file timestamps, errors and cancellation using synthetic audio.
 - XCTest unavailable with Command Line Tools. Ran the new checks through a standalone Swift harness.
 - Physical capture, real speaker labeling, signed packaging and comparative accuracy remain untested.
+
+## Local beta with automatic Record transcription
+- [x] Use the shared TinyASR default after Record, update copy and tests.
+- [x] Run regression tests and build a signed local beta app.
+- [x] Check active work, install, verify signature and exercise the packaged CLI.
+
+### Local beta review
+- The original packaged CLI failed because Electron disables RunAsNode. Kept the fuse disabled and packaged a signed standalone executable with a verified Node runtime.
+- Passed 449 tests with the standalone CLI and 36 layout checks. Swift harness verified process handling and synthetic Live partial and final output.
+- Verified the signed installed 1.8.2-beta.0.local bundle, two timed segments from a synthetic WAV and startup of the app and helper. Kept the previous bundle for rollback.
+- No microphone or speaker identification test, notarization or publication.

@@ -147,8 +147,9 @@ npm run build:mac          # arm64, ~5–10 min (notarize waits on Apple)
 The build:
 1. Downloads the pinned llama.cpp `b10516` macOS arm64 archive, verifies SHA-256 `ee3324327d621026ae80c24031670e65fa62a0b23a3a027dbe2f65f240affd30`, and signs its reviewed `llama-runner` binary with hardened runtime.
 2. Compiles the Swift live-helper and signs it with hardened runtime.
-3. Packages the Electron `.app`, signs it, and embeds both helpers.
-3. Submits the `.app` to Apple's notary service via `notarytool submit --wait` and staples the ticket onto it.
+3. Builds the standalone TinyASR CLI from a checksum-pinned arm64 Node distribution. The engine and language packs download on demand.
+4. Packages the Electron `.app`, signs it and embeds the helpers and Node license.
+5. Submits the `.app` to Apple's notary service via `notarytool submit --wait` and staples the ticket onto it.
 
 Output: the existing version-free `desktop/dist/Unlimeety-arm64.dmg`, a versioned arm64 update ZIP, `latest-mac.yml` (stable) or `beta-mac.yml` (beta), and the unpacked application. The signed/notarized application is shared by both DMG and ZIP targets. `--publish never` keeps builds local. The generic publish configuration only generates metadata and packaged `app-update.yml` with its updater cache name; uploads remain an explicit `gh` step.
 
@@ -182,6 +183,12 @@ codesign --display --verbose=4 dist/mac-arm64/Unlimeety.app | grep -E "Authority
 
 # 2. The Swift helper is signed too
 codesign --verify --verbose dist/mac-arm64/Unlimeety.app/Contents/MacOS/unlimeety-live
+
+codesign --verify --verbose dist/mac-arm64/Unlimeety.app/Contents/MacOS/tinyasr-cli
+test -s dist/mac-arm64/Unlimeety.app/Contents/Resources/out/node-LICENSE.txt
+# Run with downloaded packs and synthetic English mono Float32 16 kHz audio.
+TINYASR_CLI=dist/mac-arm64/Unlimeety.app/Contents/MacOS/tinyasr-cli \
+  TINYASR_MODELS="${TINYASR_MODELS:?}" TINYASR_EN_PCM="${TINYASR_EN_PCM:?}" node --test test/tinyasr-cli.test.js
 
 # 2b. The local-LLM runner and its bundled dylibs are independently signed too
 codesign --verify --verbose dist/mac-arm64/Unlimeety.app/Contents/MacOS/llama-runner

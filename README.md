@@ -82,7 +82,7 @@ Three ways to get a transcript, all landing in the same library:
 | | Path | Use it for |
 |---|---|---|
 | 🎙 | **Live tab** | Any app — Zoom, Teams, Slack huddles, a browser tab, a room. Mic + system audio transcribed in real time, with live speaker diarization. |
-| ⏺ | **Record tab** | Records to `.wav` with no live transcription; on **Stop & save** a large-v3 diarized transcription starts on its own, in the language you picked while recording, and an Enhance pass follows it. Also imports existing audio files. |
+| ⏺ | **Record tab** | Records to `.wav` with no live transcription; on **Stop & save** a diarized TinyASR transcription starts on its own, in the language you picked while recording, and an Enhance pass follows it. Also imports existing audio files. |
 | 🧩 | **Chrome extension** | Google Meet only. Reuses Meet's own captions (no audio capture at all) and hands the file to the desktop app. |
 
 Whichever path you took, from there it's the same transcript: edit it, bind real names to speakers,
@@ -224,7 +224,7 @@ the follow-up, export or share it.
 - TinyASR is the default for Live, the full recording pass after Live, and manual re-transcription.
   Named presets keep their model. Older batch settings without a preset migrate from the previous
   `large-v3` default once. You can select Whisper again at any time.
-- The Record tab's automatic first pass after **Stop & save** still uses Whisper large-v3.
+- The Record tab's automatic first pass after **Stop & save** uses TinyASR.
 
 **Notes while you record**
 - The Live tab opens a small floating note window that stays above full-screen apps; the Record tab
@@ -313,7 +313,7 @@ API keys are encrypted with Electron `safeStorage` (Keychain on macOS).
 **Capturing** — three independent paths:
 
 - **Live tab** (any app — Zoom, Teams, Meet, a browser, a room): open Unlimeety → **Live** tab → pick language and model → **Start**. Mic and system audio are transcribed and diarized locally; **Stop** saves the transcript plus the `.wav`. Or just wait: if auto-detect is on, Unlimeety offers to start recording the moment a call begins.
-- **Record tab**: records to `.wav` without live transcription, so it costs almost nothing while the call runs. Pick the transcription language on the recording screen — thirty seconds in you know which one it is. On **Stop & save** a large-v3 diarized transcription starts automatically and an Enhance pass follows; watch both in the queue panel. There is deliberately no model picker here: the background run uses a fixed model. The transcribe-settings screen is still there to re-run a recording with different settings, or to transcribe several at once. Also imports existing audio files.
+- **Record tab**: records to `.wav` without live transcription, so it costs almost nothing while the call runs. Pick the transcription language on the recording screen — thirty seconds in you know which one it is. On **Stop & save** a diarized TinyASR transcription starts automatically and an Enhance pass follows; watch both in the queue panel. There is deliberately no model picker here: the background run uses a fixed model. The transcribe-settings screen is still there to re-run a recording with different settings, or to transcribe several at once. Also imports existing audio files.
 
   ![The Record tab's start screen: language, microphone and system-audio toggles, an optional title with calendar prefill, and Start recording](docs/screenshot-record-light.png)
 - **Chrome extension** (Google Meet only, uses Meet's captions): join a call → the **Unlimeety** panel appears bottom-right → pick a language (Russian / English / Serbian) → click **record**. On **Save** or when you leave the call, the transcript lands in `~/Downloads/Meet_Transcripts/` and opens in the desktop app. Note that **Auto-start recording is on by default** — it begins the moment the call looks active, and switches Meet's captions on to do it. Untick it in the panel if you want the record button to be the only thing that ever starts a recording.
@@ -342,8 +342,9 @@ The main application: capture, on-device transcription and diarization, transcri
 summarization. Feature list is in [What it does](#what-it-does) above.
 
 The Swift helper captures audio and uses [SpeakerKit and WhisperKit](https://github.com/argmaxinc/argmax-oss-swift).
-For TinyASR it starts a separate [command-line program](desktop/tinyasr-cli.js) with Electron in Node mode.
-The same program runs independently with Node from the repository root.
+For TinyASR it starts a separate [command-line program](desktop/tinyasr-cli.js) as a signed standalone executable.
+The build embeds a checksum-pinned Node runtime and the CLI script. Development uses Electron
+in Node mode. The same script runs independently with Node from the repository root.
 
 ```sh
 node desktop/tinyasr-cli.js "$MODEL_DIR" en < mono-16khz.f32le

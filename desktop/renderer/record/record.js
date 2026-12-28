@@ -282,7 +282,7 @@
     // Two pure helpers, kept together and free of module state so
     // test/record-auto-transcribe.test.js can drive them directly.
 
-    // A recording this short holds no speech worth a large-v3 run — the job
+    // A recording this short holds no speech worth a TinyASR run — the job
     // would spend minutes to fail with "produced no text". Below the threshold
     // the wav is still saved and still listed under "To transcribe", so nothing
     // is lost; it just is not queued automatically.
@@ -919,7 +919,7 @@
                 // Stop & save goes straight into transcription: nothing is left
                 // to decide, so the wav is queued here rather than parked under
                 // "To transcribe" for a manual trip through the settings screen.
-                // Fixed large-v3 + diarization + a chained Enhance all live in
+                // Fixed TinyASR + diarization + a chained Enhance all live in
                 // main's queueAutoTranscribe; the language is the one thing this
                 // tab picks. Progress belongs to the header queue panel and the
                 // idle screen's banner, so there is no screen to switch to.

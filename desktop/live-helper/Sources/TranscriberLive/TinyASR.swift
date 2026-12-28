@@ -5,7 +5,7 @@ import Foundation
 struct TinyASR: Decodable {
     let dir: String
     let executable: String
-    let script: String
+    let script: String?
 
     struct Transcript: Decodable {
         struct Segment: Decodable {
@@ -18,9 +18,9 @@ struct TinyASR: Decodable {
     }
 
     static func checked(_ config: TinyASR?) throws -> TinyASR {
-        guard let config, [config.dir, config.executable, config.script].allSatisfy({ $0.hasPrefix("/") }),
+        guard let config, [config.dir, config.executable].allSatisfy({ $0.hasPrefix("/") }),
               FileManager.default.isExecutableFile(atPath: config.executable),
-              FileManager.default.isReadableFile(atPath: config.script),
+              config.script.map({ $0.hasPrefix("/") && FileManager.default.isReadableFile(atPath: $0) }) ?? true,
               FileManager.default.isReadableFile(atPath: config.dir) else {
             throw LiveError.config("TinyASR executable or model files unavailable")
         }
@@ -30,8 +30,8 @@ struct TinyASR: Decodable {
     func start(language: String) throws -> Run {
         let run = Run()
         run.process.executableURL = URL(fileURLWithPath: executable)
-        run.process.arguments = [script, dir, language]
-        run.process.environment = ["ELECTRON_RUN_AS_NODE": "1"]
+        run.process.arguments = [script, dir, language].compactMap { $0 }
+        run.process.environment = script == nil ? [:] : ["ELECTRON_RUN_AS_NODE": "1"]
         run.process.standardInput = run.input
         run.process.standardOutput = run.output
         // Early child exit must not take down live capture during a pipe write.

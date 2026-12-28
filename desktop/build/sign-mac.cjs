@@ -12,6 +12,9 @@ module.exports = async function signMac(options) {
         optionsForFile(filePath) {
             const defaults = originalOptionsForFile(filePath);
             const relative = path.relative(options.app, filePath);
+            if (relative === 'Contents/MacOS/tinyasr-cli') {
+                return { ...defaults, entitlements: path.join(__dirname, 'entitlements.tinyasr.plist') };
+            }
             if (relative === 'Contents/MacOS/unlimeety-live') {
                 return { ...defaults, entitlements: path.join(__dirname, 'entitlements.live-helper.plist') };
             }

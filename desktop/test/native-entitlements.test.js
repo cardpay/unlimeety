@@ -36,6 +36,10 @@ test('packaging re-signs native code with minimal profiles and preserves Chromiu
     const defaults = { entitlements: 'chromium.plist', hardenedRuntime: true, timestamp: 'timestamp', additionalArguments: ['--strict'] };
     await sandbox.module.exports({ app, identity: 'identity', optionsForFile: () => defaults });
     assert.equal(signed.identity, 'identity');
+    assert.equal(pkg.build.electronFuses.runAsNode, false);
+    assert.ok(pkg.build.mac.extraFiles.some(f => f.to === 'MacOS/tinyasr-cli'));
+    assert.equal(signed.optionsForFile(`${app}/Contents/MacOS/tinyasr-cli`).entitlements,
+        path.join(build, 'entitlements.tinyasr.plist'));
     for (const file of ['unlimeety-live', 'llama-runner', 'libggml-metal.dylib', 'libllama.0.dylib']) {
         const options = signed.optionsForFile(`${app}/Contents/MacOS/${file}`);
         assert.equal(options.entitlements, path.join(build, file === 'unlimeety-live' ? 'entitlements.live-helper.plist' : 'entitlements.runner.plist'));
