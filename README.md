@@ -274,12 +274,15 @@ Open **System Settings → Privacy & Security**, find both items in the left rai
 ### Step 3. Download a speech model
 
 Download a model from its card before a meeting or let the app fetch it on first use.
-Recording starts after the download. TinyASR needs about 35–40 MB for a selected language
-or 141 MB for Auto. Auto selects English, Russian, Serbian, Spanish, German or French per
+Live capture starts after the download. Choosing a language downloads one TinyASR pack (about
+35–40 MB including shared files). English and Russian share a pack, as do German and French.
+Spanish and Serbian each use a different pack. Auto uses all four packs and a language detector
+(141 MB total). Download fetches only missing or damaged files.
+Auto selects English, Russian, Serbian, Spanish, German or French per
 Live chunk and once per saved file, using the first ten-second block with detected speech.
 For short utterances or multilingual meetings, select the primary language or try Whisper.
 
-The app caches downloads under `~/Library/Application Support/Unlimeety/models/`.
+The app caches downloads under `~/Library/Application Support/unlimeety-desktop/models/`.
 Deleting TinyASR removes all its language packs. Whisper downloads are independent.
 
 ### Step 4. Install the Chrome extension (optional — Google Meet only)

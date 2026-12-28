@@ -110,6 +110,7 @@ test('the two tccutil troubleshoot blocks cannot drift apart', () => {
 
 test('both model pickers start on TinyASR and keep Whisper available', () => {
     for (const id of ['live-model-grid', 'ts-model-grid']) {
+        assert.match(blockOf(id), /1 language → 1 pack .*Auto → 4 packs/);
         const cards = [...blockOf(id).matchAll(/<button\b[^>]*data-model="([^"]+)"/g)];
         assert.deepStrictEqual(cards.filter(m => m[0].includes('is-active')).map(m => m[1]), ['tinyasr']);
         assert.ok(cards.some(m => m[1] === 'openai_whisper-base'));

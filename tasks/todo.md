@@ -22,3 +22,12 @@
 - Passed 449 tests with the standalone CLI and 36 layout checks. Swift harness verified process handling and synthetic Live partial and final output.
 - Verified the signed installed 1.8.2-beta.0.local bundle, two timed segments from a synthetic WAV and startup of the app and helper. Kept the previous bundle for rollback.
 - No microphone or speaker identification test, notarization or publication.
+
+## Local ASR comparison
+- [x] Select one recent saved WAV and verify model caches.
+- [x] Time both installed engines on identical audio with speaker labeling disabled.
+- [x] Check disputed passages against audio and verify language pack counts and sizes.
+
+### Comparison review
+- Four local runs per engine. Checked a listening reference against both raw outputs. Keep the private audio, report and transcript text outside this repository.
+- Verified single-pack and four-pack behavior. Both model cards now display counts. All 449 tests and 36 layout checks passed.
